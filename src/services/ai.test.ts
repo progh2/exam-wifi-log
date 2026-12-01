@@ -116,6 +116,7 @@ describe("AI 실패와 여러 장", () => {
 
 describe("AI 설정 화면", () => {
   it("키가 없으면 업로드와 칸 화면에 안내가 있고, 키 문자열은 화면에 없다", () => {
+    stubDocument();
     const upload = renderApp(appState({ route: "upload", mode: "firebase" }));
     expect(upload).toContain(AI_SETUP_NOTICE);
     expect(upload).toContain("#/settings");
@@ -186,6 +187,16 @@ describe("AI 설정 화면", () => {
     expect(enumsContainEmpty(JSON.parse(last?.body ?? "{}"))).toBe(false);
   });
 });
+
+function stubDocument(): void {
+  if (typeof document !== "undefined") return;
+  class Node {
+    setAttribute() {}
+    appendChild(child: Node) { return child; }
+    get outerHTML() { return "<svg></svg>"; }
+  }
+  Object.assign(globalThis, { document: { createElementNS: () => new Node() } });
+}
 
 function headersOf(headers: HeadersInit | undefined): Record<string, string> {
   if (!headers) return {};

@@ -184,6 +184,7 @@ describe("대역 점검", () => {
     const updateStart = rules.indexOf("function shotUpdate");
     const update = rules.slice(updateStart, rules.indexOf("allow read: if isAllowed();", updateStart));
     expect(create).toContain("'coveredBands'");
+    expect(create).toContain("!('coveredBands' in request.resource.data)");
     expect(create).toContain("coveredBands.size() == 0");
     expect(update).toContain("'coveredBands'");
     expect(update).toContain("bandList(request.resource.data.coveredBands)");

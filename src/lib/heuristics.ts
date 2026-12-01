@@ -293,7 +293,7 @@ function buildOpinion(status: EvalResult["status"], rows: AnnotatedNetwork[], in
   if (flagged.length === 0) {
     lines.push("기준 이상으로 새로운 의심 신호는 없습니다.");
   } else {
-    lines.push(status === "의심" ? "살펴볼 신호가 있습니다." : "아침 기준이나 등록 AP와 다른 신호가 있습니다.");
+    lines.push(status === "의심" ? "의심 기기로 보이는 신호가 있습니다." : "확인이 필요한 미등록 신호가 있습니다.");
     for (const row of flagged.slice(0, 5)) {
       lines.push(`· ${rowLabel(row, input.roomNames)}`);
     }

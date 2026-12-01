@@ -190,8 +190,8 @@ service cloud.firestore {
           && request.resource.data.flags.size() == 0
           && request.resource.data.networks is list
           && request.resource.data.networks.size() == 0
-          && bandList(request.resource.data.coveredBands)
-          && request.resource.data.coveredBands.size() == 0
+          && (!('coveredBands' in request.resource.data)
+            || (bandList(request.resource.data.coveredBands) && request.resource.data.coveredBands.size() == 0))
           && request.resource.data.uploadedBy == email()
           && request.resource.data.uploadedByName is string
           && request.resource.data.uploadedByName.size() <= 40
