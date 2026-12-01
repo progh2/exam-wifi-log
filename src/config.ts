@@ -5,12 +5,12 @@
  * apiKey가 YOUR_ 로 시작하면 모의 모드로 동작합니다.
  */
 export const firebaseConfig = {
-  apiKey: "YOUR_API_KEY",
-  authDomain: "YOUR_PROJECT_ID.firebaseapp.com",
-  projectId: "YOUR_PROJECT_ID",
-  storageBucket: "YOUR_PROJECT_ID.firebasestorage.app",
-  messagingSenderId: "YOUR_SENDER_ID",
-  appId: "YOUR_APP_ID",
+  apiKey: "AIzaSyCoHqkhoAZFHo0RDDq8N7XucLJXCsgsFNU",
+  authDomain: "exam-wifi-log.firebaseapp.com",
+  projectId: "exam-wifi-log",
+  storageBucket: "exam-wifi-log.firebasestorage.app",
+  messagingSenderId: "843009590162",
+  appId: "1:843009590162:web:583779f3c5e3c0e8b0774b",
 };
 
 /** reCAPTCHA Enterprise 사이트 키. 비어 있으면 App Check를 켜지 않습니다. */
