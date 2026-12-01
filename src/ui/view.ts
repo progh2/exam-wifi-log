@@ -4,15 +4,17 @@ import { cellSummary, visibleDays } from "../lib/cells";
 import { formatDateTime, formatDayHeading } from "../lib/time";
 import type { ExamDay, IgnoreRule, Room, Shot, ShotStatus } from "../types";
 import { esc, safeUrl, signalWidth } from "./html";
+import { icon, icons } from "./icons";
+import { BOARD_FILTERS, DAY_FILTERS, LEGEND, statusHelp, statusLabel } from "./labels";
 import { href, type RouteName } from "./route";
 import type { AppState, QueueItem } from "./state";
 
-const NAV: [RouteName, string][] = [
-  ["dashboard", "현황"],
-  ["upload", "올리기"],
-  ["timetable", "시간표"],
-  ["starred", "별표"],
-  ["settings", "설정"],
+const NAV: [RouteName, string, keyof typeof icons][] = [
+  ["dashboard", "현황", "dashboard"],
+  ["upload", "올리기", "upload"],
+  ["timetable", "시간표", "timetable"],
+  ["starred", "별표", "starred"],
+  ["settings", "설정", "settings"],
 ];
 
 const MATCH_LABEL = { ssid: "이름 일치", bssid: "MAC 일치", contains: "이름에 포함", prefix: "이름으로 시작" };
@@ -22,21 +24,21 @@ export function renderApp(state: AppState): string {
   const page = renderPage(state);
   return `
     <div class="shell">
-      <header class="top">
-        <div class="top-row">
-          <div>
-            <h1>시험장 무선망 점검</h1>
-            <p>${esc(state.user.name)} · ${state.user.role === "admin" ? "관리자" : "교사"}</p>
+      <header class="topbar">
+        <div class="bar-top">
+          <a class="brand" href="${href("dashboard", state.date)}">시험장 무선망</a>
+          <div class="account">
+            <span>${esc(state.user.name)}</span>
+            <button class="text" data-action="sign-out" aria-label="로그아웃">${icon(icons.out, 16)}<span>로그아웃</span></button>
           </div>
-          <button class="ghost" data-action="sign-out">로그아웃</button>
         </div>
+        <nav class="nav">
+          ${NAV.map(([route, label, name]) => `<a href="${href(route, state.date)}" aria-current="${currentNav(state.route, route) ? "page" : "false"}">${icon(icons[name])}<span>${label}</span></a>`).join("")}
+        </nav>
       </header>
       ${state.mode === "mock" ? `<div class="banner">모의 모드입니다. 예시 이름은 홍길동이고, 화면 속 무선랜은 샘플입니다. 이 브라우저에만 저장됩니다.</div>` : ""}
       ${state.toast ? `<div class="toast">${esc(state.toast)}${state.undoIgnoreId ? `<button class="btn" data-action="undo-ignore">되돌리기</button>` : ""}</div>` : ""}
-      <nav class="tabs">
-        ${NAV.map(([route, label]) => `<a href="${href(route, state.date)}" aria-current="${currentNav(state.route, route) ? "page" : "false"}">${label}</a>`).join("")}
-      </nav>
-      <main>${state.loading ? `<p>불러오는 중…</p>` : page}</main>
+      <main class="wrap">${state.loading ? `<p class="muted">불러오는 중</p>` : page}</main>
     </div>`;
 }
 
@@ -48,19 +50,19 @@ function currentNav(route: RouteName, item: RouteName): boolean {
 function renderLogin(state: AppState): string {
   const mock = state.mode === "mock";
   return `
-    <main>
-      <section class="card">
-        <h2>시험장 무선망 점검</h2>
-        <p>아침 사전점검과 교시 중 점검에서 찍은 무선랜 화면을 교실·교시별로 모읍니다.</p>
-        ${state.denied ? `<p class="stamp">${esc(state.denied)}</p>` : ""}
+    <main class="wrap">
+      <section class="panel" style="max-width:400px;margin:48px auto 0">
+        <h1>시험장 무선망</h1>
+        <p class="muted">아침 사전점검과 교시 중 점검에서 찍은 무선랜 화면을 교실과 교시로 모읍니다.</p>
+        ${state.denied ? `<p>${esc(state.denied)}</p>` : ""}
         ${mock
           ? `<div class="row">
-              <button class="btn primary" data-action="sign-in">홍길동 관리자로 들어가기</button>
+              <button class="btn primary" data-action="sign-in">홍길동으로 들어가기</button>
               <button class="btn" data-action="sign-in-teacher">교사 권한으로 보기</button>
             </div>
-            <p class="small muted">Firebase 설정 전의 모의 입장입니다.</p>`
-          : `<button class="btn primary block" data-action="sign-in">구글 계정으로 로그인</button>
-            <p class="small muted">미리 등록된 계정만 열 수 있습니다.</p>`}
+            <p class="small">Firebase를 연결하기 전 모의 입장입니다.</p>`
+          : `<button class="btn primary" data-action="sign-in">구글 계정으로 로그인</button>
+            <p class="small">미리 등록된 계정만 열 수 있습니다.</p>`}
       </section>
     </main>`;
 }
@@ -80,18 +82,17 @@ function dayBar(state: AppState): string {
   const index = days.findIndex((day) => day.date === state.date);
   const day = state.days.find((item) => item.date === state.date);
   return `
-    <div class="daybar">
-      <button class="btn" data-action="shift-day" data-dir="-1" ${index <= 0 ? "disabled" : ""}>이전</button>
+    <div class="dayhead">
+      <button class="btn quiet" data-action="shift-day" data-dir="-1" aria-label="이전 날짜" ${index <= 0 ? "disabled" : ""}>${icon(icons.prev)}</button>
       <div>
-        <strong>${day ? esc(formatDayHeading(day.date)) : "날짜 없음"}</strong>
-        ${day ? `<span class="badge ${day.kind}">${day.kind === "test" ? "테스트" : "실전"}</span>` : ""}
-        <div class="small muted">${day ? esc(day.title) : "고사일을 추가하세요."}</div>
+        <h1>${day ? esc(formatDayHeading(day.date)) : "날짜 없음"}</h1>
+        <p class="small">${day ? `${esc(day.title)} · ${day.kind === "test" ? "테스트" : "실전 고사"}` : "고사일을 추가하세요."}</p>
       </div>
-      <button class="btn" data-action="shift-day" data-dir="1" ${index < 0 || index >= days.length - 1 ? "disabled" : ""}>다음</button>
+      <button class="btn quiet" data-action="shift-day" data-dir="1" aria-label="다음 날짜" ${index < 0 || index >= days.length - 1 ? "disabled" : ""}>${icon(icons.next)}</button>
     </div>
-    <div class="chips">
-      ${(["real", "test", "all"] as const).map((filter) => `<button class="btn ${state.dayFilter === filter ? "chip-on" : ""}" data-action="set-filter" data-filter="${filter}">${filter === "real" ? "실전만" : filter === "test" ? "테스트" : "전체"}</button>`).join("")}
-      ${day ? `<button class="btn" data-action="set-kind" data-kind="${day.kind === "test" ? "real" : "test"}">${day.kind === "test" ? "실전으로 표시" : "테스트로 표시"}</button>` : ""}
+    <div class="filters">
+      ${DAY_FILTERS.map((filter) => `<button class="btn ${state.dayFilter === filter.id ? "on" : ""}" data-action="set-filter" data-filter="${filter.id}" title="${esc(filter.help)}">${filter.label}</button>`).join("")}
+      ${day ? `<button class="btn" data-action="set-kind" data-kind="${day.kind === "test" ? "real" : "test"}">${day.kind === "test" ? "실전 고사로 바꾸기" : "테스트로 표시"}</button>` : ""}
     </div>`;
 }
 
@@ -107,23 +108,31 @@ function stepperDays(state: AppState): ExamDay[] {
 function renderDashboard(state: AppState): string {
   const day = state.days.find((item) => item.date === state.date);
   if (!day) {
-    return `${dayBar(state)}${addDayForm()}<section class="card"><h2>고사일이 없습니다</h2><p>시험 날짜를 추가한 뒤 교실별 점검 현황이 나타납니다.</p></section>`;
+    return `${dayBar(state)}
+      <div class="empty">
+        <h2>고사일이 없습니다</h2>
+        <p class="muted">시험 날짜를 추가하면 교실별 점검 현황이 나타납니다.</p>
+      </div>
+      ${addDayForm()}`;
   }
   const rooms = activeRooms(state);
   const counts = countCells(state, day, rooms);
   return `
     ${dayBar(state)}
-    ${day.kind === "test" ? `<p class="stamp">테스트 기록입니다. 실전 목록과 기본 보고서에서 빠집니다.</p>` : ""}
-    <section class="card">
+    ${day.kind === "test" ? `<p class="small">테스트 기록입니다. 실전 목록과 기본 보고서에서 빠집니다.</p>` : ""}
+    <section class="panel">
       <div class="spread">
-        <h2>교실 × 교시</h2>
-        <a class="btn" href="${href("report", day.date)}">${day.kind === "test" ? "테스트 기록 보기" : "기록 인쇄"}</a>
+        <h2>교실과 교시</h2>
+        <a class="btn" href="${href("report", day.date)}">${icon(icons.print)}<span>${day.kind === "test" ? "테스트 기록" : "기록 인쇄"}</span></a>
       </div>
-      <p class="small">미실시 ${counts.missing} · 의심 ${counts.suspect} · 주의 ${counts.caution} · 정상 ${counts.ok} · 해당없음 ${counts.na}</p>
-      <div class="chips">
-        ${(["all", "missing", "suspect", "caution"] as const).map((filter) => `<button class="btn ${state.boardFilter === filter ? "chip-on" : ""}" data-action="set-board" data-board="${filter}">${filter === "all" ? "전체 칸" : filter === "missing" ? "미실시" : filter === "suspect" ? "의심" : "주의"}</button>`).join("")}
+      <p class="small">의심 기기 ${counts.suspect} · 확인 필요 ${counts.caution} · 정상 ${counts.ok} · 점검 안 함 ${counts.missing} · 해당 없음 ${counts.na}</p>
+      <div class="filters">
+        ${BOARD_FILTERS.map((filter) => `<button class="btn ${state.boardFilter === filter.id ? "on" : ""}" data-action="set-board" data-board="${filter.id}" title="${esc(filter.help)}">${filter.label}</button>`).join("")}
       </div>
-      <p class="scroll-hint small muted">화면이 좁으면 표를 옆으로 넘기세요.</p>
+      <ul class="legend">
+        ${LEGEND.map((item) => `<li><i class="swatch ${item.klass}"></i><div><strong>${item.name}</strong><br><span>${item.help}</span></div></li>`).join("")}
+      </ul>
+      <p class="scroll-hint small">좁은 화면에서는 표를 옆으로 넘기세요.</p>
       <div class="matrix-wrap">
         <table class="matrix">
           <caption class="small">실별 교시 점검 현황</caption>
@@ -134,9 +143,9 @@ function renderDashboard(state: AppState): string {
         </table>
       </div>
     </section>
-    <details class="card">
+    <details class="panel">
       <summary>날짜 추가</summary>
-      ${addDayForm()}
+      ${addDayForm(false)}
     </details>`;
 }
 
@@ -146,10 +155,12 @@ function cellHtml(state: AppState, day: ExamDay, room: Room, slotId: string): st
     na: isNa(day.na, room.id, slotId),
     shots: shots.map((shot) => ({ status: state.decor.get(shot.id)?.status ?? shot.status, starred: shot.starred })),
   });
-  const label = summary.kind === "na" ? "해당없음" : summary.kind === "missing" ? "미실시" : summary.status ?? "기록";
-  const klass = summary.kind === "done" ? statusClass(summary.status) : summary.kind;
+  const label = summary.kind === "na" ? "해당 없음" : summary.kind === "missing" ? "점검 안 함" : statusLabel(summary.status);
+  const help = summary.kind === "na" ? "이 교실은 이 교시에 시험이 없습니다" : summary.kind === "missing" ? "이 교시 스크린샷이 없습니다" : statusHelp(summary.status ?? "미분석");
+  const klass = summary.kind === "done" ? statusClass(summary.status) : summary.kind === "missing" ? "miss" : summary.kind;
   const show = state.boardFilter === "all" || (state.boardFilter === "missing" && summary.kind === "missing") || (state.boardFilter === "suspect" && summary.status === "의심") || (state.boardFilter === "caution" && summary.status === "주의");
-  return `<td><a class="cell ${klass} ${show ? "" : "dim"}" href="${href("cell", day.date, room.id, slotId)}">${label}${summary.starred ? `<span class="star">★</span>` : ""}${summary.count > 1 ? `<small>${summary.count}장</small>` : ""}</a></td>`;
+  const star = summary.starred ? `<span class="star">${icon(icons.star, 12, { fill: "currentColor" })}</span>` : "";
+  return `<td><a class="cell ${klass} ${show ? "" : "dim"}" title="${esc(help)}" href="${href("cell", day.date, room.id, slotId)}"><span>${label}</span>${star}${summary.count > 1 ? `<small>${summary.count}장</small>` : ""}</a></td>`;
 }
 
 function renderCell(state: AppState): string {
@@ -160,14 +171,14 @@ function renderCell(state: AppState): string {
   const shots = state.shots.filter((shot) => shot.roomId === room.id && shot.slotId === slot.id);
   const na = isNa(day.na, room.id, slot.id);
   return `
-    <p><a href="${href("dashboard", day.date)}">현황</a></p>
+    <p class="small"><a href="${href("dashboard", day.date)}">현황</a></p>
     <div class="spread">
-      <h2>${esc(room.name)} · ${esc(slot.name)}</h2>
+      <h1>${esc(room.name)} · ${esc(slot.name)}</h1>
       <a class="btn" href="${href("upload", day.date)}">스크린샷 올리기</a>
     </div>
-    <p class="small">${esc(formatDayHeading(day.date))} ${day.kind === "test" ? "· 테스트" : ""} · ${esc(slot.start)}–${esc(slot.end)}</p>
-    <button class="btn" data-action="toggle-na" data-room="${esc(room.id)}" data-slot="${esc(slot.id)}">${na ? "해당없음 해제" : "이 칸 해당없음"}</button>
-    ${shots.length === 0 ? `<section class="card"><p>${na ? "이 교시는 해당없음입니다." : "아직 점검 기록이 없습니다."}</p></section>` : shots.map((shot) => shotCard(state, shot, room.name)).join("")}`;
+    <p class="small">${esc(formatDayHeading(day.date))} · ${day.kind === "test" ? "테스트" : "실전 고사"} · ${esc(slot.start)}–${esc(slot.end)}</p>
+    <button class="btn" data-action="toggle-na" data-room="${esc(room.id)}" data-slot="${esc(slot.id)}">${na ? "해당 없음 해제" : "이 칸을 해당 없음으로"}</button>
+    ${shots.length === 0 ? `<div class="empty"><h2>${na ? "해당 없음" : "점검 안 함"}</h2><p class="muted">${na ? "이 교실은 이 교시에 시험이 없습니다." : "이 교시 스크린샷이 없습니다."}</p>${na ? "" : `<a class="btn primary" href="${href("upload", day.date)}">스크린샷 올리기</a>`}</div>` : shots.map((shot) => shotCard(state, shot, room.name)).join("")}`;
 }
 
 function shotCard(state: AppState, shot: Shot, roomName: string): string {
@@ -184,16 +195,16 @@ function shotCard(state: AppState, shot: Shot, roomName: string): string {
         <p class="small muted">${esc(shot.fileName)}</p>
       </div>
       <div>
-        <div class="meta">
-          <strong class="${statusClass(status)}">${esc(status)}</strong>
-          <button class="btn" data-action="star" data-id="${esc(shot.id)}">${shot.starred ? "★ 별표 해제" : "☆ 별표"}</button>
+        <div class="meta spread">
+          <strong title="${esc(statusHelp(status))}">${esc(statusLabel(status))}</strong>
+          <button class="btn" data-action="star" data-id="${esc(shot.id)}">${icon(icons.star, 16, shot.starred ? { fill: "currentColor" } : {})}<span>${shot.starred ? "별표 해제" : "별표"}</span></button>
         </div>
         <p class="small">${esc(formatDateTime(shot.capturedAt))} · ${esc(sourceLabel(shot.captureSource))}<br>${esc(shot.captureNote)}</p>
-        ${shot.statusSource === "teacher" ? `<p class="small">직접 판정: ${esc(shot.status)}. 아래 문장은 목록으로 다시 계산한 의견입니다.</p>` : ""}
+        ${shot.statusSource === "teacher" ? `<p class="small">직접 고친 판정은 ${esc(statusLabel(shot.status))}입니다. 아래 문장은 목록으로 다시 계산한 의견입니다.</p>` : ""}
         <div class="opinion">${esc(view?.opinion || shot.opinion || "아직 분석하지 않았습니다.")}</div>
-        ${shot.aiNote ? `<p class="small muted">화면 메모: ${esc(shot.aiNote)}</p>` : ""}
+        ${shot.aiNote ? `<p class="small">화면 메모: ${esc(shot.aiNote)}</p>` : ""}
         <div class="row">
-          ${(["정상", "주의", "의심"] as ShotStatus[]).map((item) => `<button class="btn ${statusClass(item)} ${status === item ? "chip-on" : ""}" data-action="set-status" data-id="${esc(shot.id)}" data-status="${item}">${item}</button>`).join("")}
+          ${(["정상", "주의", "의심"] as ShotStatus[]).map((item) => `<button class="btn ${status === item ? "on" : ""}" title="${esc(statusHelp(item))}" data-action="set-status" data-id="${esc(shot.id)}" data-status="${item}">${statusLabel(item)}</button>`).join("")}
           <button class="btn" data-action="analyze" data-id="${esc(shot.id)}" ${state.busy ? "disabled" : ""}>다시 분석</button>
           <button class="btn" data-action="delete-shot" data-id="${esc(shot.id)}">삭제</button>
         </div>
@@ -222,7 +233,7 @@ function networkTable(state: AppState, shot: Shot, roomName: string, rows: Decor
               <div class="small muted">${esc(row.bssid || "MAC 없음")} · ${row.band ? `${esc(row.band)}GHz` : "대역 불명"}${row.channel != null ? ` · ${row.channel}ch` : ""}</div>
               <div class="labels">${row.labels.map((label) => `<span class="tag ${row.level === "suspect" ? "bad" : row.level === "caution" ? "warn" : ""}">${esc(label)}</span>`).join("")}</div>
             </td>
-            <td>${row.signalDbm == null ? "불명" : `${row.signalDbm} dBm`}<br><span class="bar"><span style="width:${signalWidth(row.signalDbm)}%"></span></span></td>
+            <td>${row.signalDbm == null ? "불명" : `${row.signalDbm} dBm`}<br><span class="meter"><span style="width:${signalWidth(row.signalDbm)}%"></span></span></td>
             <td>${row.tier === "ignored"
               ? `<button class="text-btn" data-action="delete-ignore" data-id="${esc(row.ignoreRuleId)}">해제</button>`
               : `<button class="btn" data-action="ignore-open" data-key="${esc(key)}" data-shot="${esc(shot.id)}" data-ssid="${esc(row.ssid)}" data-bssid="${esc(row.bssid)}">무시</button>`}
@@ -351,13 +362,13 @@ function renderEditor(state: AppState, editor: ExamDay): string {
           <button class="btn" data-action="delete-slot" data-id="${esc(slot.id)}">삭제</button>
         </div>`).join("")}
       <p><button class="btn" data-action="add-slot">교시 추가</button></p>
-      <h3>해당없음</h3>
+      <h3>해당 없음</h3>
       <p class="small muted">공강이거나 일찍 끝나는 교실만 체크하세요.</p>
       <div class="matrix-wrap">
         <table class="matrix">
           <thead><tr><th>실</th>${editor.slots.map((slot) => `<th>${esc(shortSlot(slot.name))}</th>`).join("")}</tr></thead>
           <tbody>
-            ${rooms.map((room) => `<tr><th>${esc(room.name)}</th>${editor.slots.map((slot) => `<td><input type="checkbox" data-action="editor-na" data-room="${esc(room.id)}" data-slot="${esc(slot.id)}" ${isNa(editor.na, room.id, slot.id) ? "checked" : ""} aria-label="${esc(room.name)} ${esc(slot.name)} 해당없음"></td>`).join("")}</tr>`).join("")}
+            ${rooms.map((room) => `<tr><th>${esc(room.name)}</th>${editor.slots.map((slot) => `<td><input type="checkbox" data-action="editor-na" data-room="${esc(room.id)}" data-slot="${esc(slot.id)}" ${isNa(editor.na, room.id, slot.id) ? "checked" : ""} aria-label="${esc(room.name)} ${esc(slot.name)} 해당 없음"></td>`).join("")}</tr>`).join("")}
           </tbody>
         </table>
       </div>
@@ -391,7 +402,7 @@ function renderStarred(state: AppState): string {
         const status = state.decor.get(shot.id)?.status ?? shot.status;
         return `<article class="rule">
           <div><a href="${href("cell", shot.day, shot.roomId, shot.slotId)}"><strong>${esc(room?.name ?? shot.roomId)} · ${esc(slot?.name ?? shot.slotId)}</strong></a>
-          <div class="small">${esc(formatDayHeading(shot.day))} ${day?.kind === "test" ? "테스트" : "실전"} · ${esc(status)} · ${esc(formatDateTime(shot.capturedAt))}</div></div>
+          <div class="small">${esc(formatDayHeading(shot.day))} ${day?.kind === "test" ? "테스트" : "실전"} · ${esc(statusLabel(status))} · ${esc(formatDateTime(shot.capturedAt))}</div></div>
           <button class="btn" data-action="star" data-id="${esc(shot.id)}">해제</button>
         </article>`;
       }).join("") || `<p>별표한 화면이 없습니다.</p>`}
@@ -407,7 +418,7 @@ function renderSettings(state: AppState): string {
   return `
     <section class="card">
       <h2>신호 기준</h2>
-      <p class="small">이 값보다 약한 신호는 아래로 내리고 판정에서 뺍니다. -40은 -80보다 강합니다. 다른 교실 전용 기기는 이 기준 이상으로 다른 교실에 보이면 다시 표시합니다. -40dBm 이상으로 매우 세고 등록 AP가 아니면 의심입니다.</p>
+      <p class="small">이 값보다 약한 신호는 아래로 내리고 판정에서 뺍니다. -40은 -80보다 강합니다. 다른 교실 전용 기기는 이 기준 이상으로 다른 교실에 보이면 다시 표시합니다. -40dBm 이상으로 매우 세고 등록 AP가 아니면 의심 기기입니다.</p>
       ${admin ? `<div class="row"><input id="threshold" type="number" min="-120" max="-20" value="${state.threshold}"><button class="btn primary" data-action="save-threshold">기준 저장</button></div>` : `<p>현재 ${state.threshold} dBm. 관리자만 바꿉니다.</p>`}
     </section>
     <section class="card">
@@ -466,7 +477,7 @@ function renderAdmin(state: AppState, rooms: Room[]): string {
     </section>
     <section class="card">
       <h2>학교 AP</h2>
-      <p class="small">BSSID가 보이면 주소가 같은 것만 등록 AP로 봅니다. 이름만 같고 주소가 다르면 의심입니다.</p>
+      <p class="small">BSSID가 보이면 주소가 같은 것만 등록 AP로 봅니다. 이름만 같고 주소가 다르면 의심 기기입니다.</p>
       ${state.knownAps.map((ap) => `<article class="rule"><div><strong>${esc(ap.ssid)}</strong><div class="small">${esc(ap.bssid)} ${esc(ap.note)}</div></div><button class="btn" data-action="delete-ap" data-id="${esc(ap.id)}">삭제</button></article>`).join("")}
       <form data-form="ap">
         <label class="stack">SSID <input name="ssid" required></label>
@@ -491,54 +502,58 @@ function renderAdmin(state: AppState, rooms: Room[]): string {
 
 function renderReport(state: AppState): string {
   const day = state.days.find((item) => item.date === state.date);
-  if (!day) return `<p>인쇄할 고사일을 먼저 고르세요.</p>`;
+  if (!day) return `<div class="empty"><h2>인쇄할 고사일이 없습니다</h2><p class="muted">현황에서 날짜를 고르세요.</p></div>`;
   const rooms = activeRooms(state);
+  const counts = countCells(state, day, rooms);
   const flagged = state.shots.filter((shot) => {
     const status = state.decor.get(shot.id)?.status ?? shot.status;
     return status === "의심" || status === "주의";
-  });
+  }).slice(0, 6);
+  const hidden = Math.max(0, state.shots.filter((shot) => {
+    const status = state.decor.get(shot.id)?.status ?? shot.status;
+    return status === "의심" || status === "주의";
+  }).length - flagged.length);
   return `
-    <article class="report">
-      <div class="no-print spread"><a href="${href("dashboard", day.date)}">현황</a><button class="btn primary" data-action="print">${day.kind === "test" ? "테스트 기록 인쇄" : "인쇄 / PDF 저장"}</button></div>
-      <h2>시험장 무선망 점검 기록</h2>
-      <p>${esc(formatDayHeading(day.date))} · ${esc(day.title)} · ${day.kind === "test" ? "테스트 — 실전 보고서 아님" : "실전"}</p>
-      ${day.kind === "test" ? `<p class="stamp">테스트</p>` : `<p class="small">테스트로 표시한 날짜는 이 실전 보고서에 넣지 않습니다.</p>`}
-      <p class="small">출력 ${esc(formatDateTime(new Date().toISOString()))} · ${esc(state.user?.name ?? "")} · 기준 ${state.threshold} dBm</p>
+    <div class="spread no-print">
+      <a class="btn quiet" href="${href("dashboard", day.date)}">현황</a>
+      <button class="btn primary" data-action="print">${icon(icons.print)}<span>인쇄</span></button>
+    </div>
+    <article class="print-sheet">
+      <h1>시험장 무선망 점검 기록</h1>
+      <p class="lead">${esc(formatDayHeading(day.date))} · ${esc(day.title)} · ${day.kind === "test" ? "테스트. 실전 보고서에 넣지 않습니다." : "실전 고사"}</p>
+      <p class="sum">의심 기기 ${counts.suspect} · 확인 필요 ${counts.caution} · 정상 ${counts.ok} · 점검 안 함 ${counts.missing} · 해당 없음 ${counts.na} · 기준 ${state.threshold} dBm · ${esc(state.user?.name ?? "")} · ${esc(formatDateTime(new Date().toISOString()))}</p>
       <table>
         <thead><tr><th>실</th>${day.slots.map((slot) => `<th>${esc(shortSlot(slot.name))}</th>`).join("")}</tr></thead>
         <tbody>
           ${rooms.map((room) => `<tr><th>${esc(room.name)}</th>${day.slots.map((slot) => {
             const shots = state.shots.filter((shot) => shot.roomId === room.id && shot.slotId === slot.id);
-            const summary = cellSummary({ na: isNa(day.na, room.id, slot.id), shots: shots.map((shot) => ({ status: state.decor.get(shot.id)?.status ?? shot.status, starred: shot.starred })) });
-            const text = summary.kind === "na" ? "해당없음" : summary.kind === "missing" ? "미실시" : summary.status ?? "";
-            return `<td>${text}</td>`;
+            const summary = cellSummary({ na: isNa(day.na, room.id, slot.id), shots: shots.map((shot) => ({ status: state.decor.get(shot.id)?.status ?? shot.status, starred: false })) });
+            const text = summary.kind === "na" ? "해당 없음" : summary.kind === "missing" ? "점검 안 함" : statusLabel(summary.status);
+            const klass = summary.status === "의심" ? "bad" : summary.status === "주의" ? "warn" : "";
+            return `<td class="${klass}">${text}</td>`;
           }).join("")}</tr>`).join("")}
         </tbody>
       </table>
-      <h3>의심·주의</h3>
-      ${flagged.map((shot) => {
+      <h2>살펴볼 칸</h2>
+      ${flagged.length === 0 ? `<p class="sum">의심 기기나 확인 필요가 없습니다.</p>` : `<ul>${flagged.map((shot) => {
         const room = rooms.find((item) => item.id === shot.roomId);
         const slot = day.slots.find((item) => item.id === shot.slotId);
-        const view = state.decor.get(shot.id);
-        const rows = (view?.rows ?? []).filter((row) => row.tier === "primary" && row.level !== "ok");
-        return `<section class="card">
-          <strong>${esc(room?.name)} · ${esc(slot?.name)} · ${esc(view?.status ?? shot.status)}</strong>
-          <p>${esc(formatDateTime(shot.capturedAt))}</p>
-          <img src="${safeUrl(shot.imageUrl)}" alt="">
-          <div class="opinion">${esc(view?.opinion || shot.opinion)}</div>
-          <ul>${rows.map((row) => `<li>${esc(row.ssid || "(숨은 이름)")} ${row.signalDbm ?? "?"}dBm · ${esc(row.labels.join(", "))}</li>`).join("")}</ul>
-        </section>`;
-      }).join("") || `<p>표시할 의심·주의 기록이 없습니다.</p>`}
-      <h3>올린 화면</h3>
-      <div class="pair">
-        ${state.shots.map((shot) => `<figure><img src="${safeUrl(shot.imageUrl)}" alt="${esc(shot.fileName)}"><figcaption class="small">${esc(state.rooms.find((room) => room.id === shot.roomId)?.name)} · ${esc(formatDateTime(shot.capturedAt))}</figcaption></figure>`).join("")}
+        const status = state.decor.get(shot.id)?.status ?? shot.status;
+        const name = state.decor.get(shot.id)?.rows.find((row) => row.tier === "primary" && row.level !== "ok");
+        const what = name ? (name.ssid || "숨은 이름") : "";
+        return `<li>${esc(room?.name)} ${esc(slot?.name)} · ${esc(statusLabel(status))}${what ? ` · ${esc(what)}` : ""}</li>`;
+      }).join("")}${hidden ? `<li>외 ${hidden}건은 화면에서 확인</li>` : ""}</ul>`}
+      <div class="sign">
+        <span>점검자 <b>____</b></span>
+        <span>확인 <b>____</b></span>
+        <span>서명 <b>____</b></span>
       </div>
     </article>`;
 }
 
-function addDayForm(): string {
+function addDayForm(boxed = true): string {
   return `
-    <form data-form="add-day" class="card">
+    <form data-form="add-day" class="${boxed ? "panel" : ""}">
       <h3>날짜 추가</h3>
       <label class="stack">날짜 <input name="date" type="date" required></label>
       <label class="stack">이름 <input name="title" required placeholder="기말고사"></label>

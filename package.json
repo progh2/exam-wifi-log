@@ -16,7 +16,8 @@
   },
   "license": "ISC",
   "dependencies": {
-    "firebase": "^12.19.0"
+    "firebase": "^12.19.0",
+    "lucide": "^1.85.0"
   },
   "devDependencies": {
     "typescript": "5.9",
