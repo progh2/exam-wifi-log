@@ -1,0 +1,42 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function email() {
+      return request.auth.token.email.lower();
+    }
+    function verified() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+    function isBootstrapAdmin() {
+      return verified() && email() in ['ham@e-mirim.hs.kr', 'progh2@gmail.com'];
+    }
+    function isAllowed() {
+      return isBootstrapAdmin() || (
+        verified() &&
+        firestore.exists(/databases/(default)/documents/allowedUsers/$(email()))
+      );
+    }
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        verified() &&
+        firestore.exists(/databases/(default)/documents/allowedUsers/$(email())) &&
+        firestore.get(/databases/(default)/documents/allowedUsers/$(email())).data.role == 'admin'
+      );
+    }
+    match /screenshots/{day}/{file} {
+      function owns() {
+        return firestore.get(/databases/(default)/documents/screenshots/$(file.replace('.jpg', ''))).data.uploadedBy == email();
+      }
+      allow read: if isAllowed();
+      allow create: if isAllowed()
+        && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && file.matches('^[0-9a-fA-F-]{36}\\.jpg$')
+        && request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType == 'image/jpeg';
+      allow delete: if isAdmin() || (isAllowed() && owns());
+      allow update: if false;
+    }
+  }
+}

@@ -1,0 +1,63 @@
+import type { DecoratedShot } from "../lib/heuristics";
+import type {
+  AllowedUser,
+  CaptureSource,
+  Comment,
+  ExamDay,
+  IgnoreMatch,
+  IgnoreRule,
+  KnownAp,
+  Room,
+  SessionUser,
+  Shot,
+} from "../types";
+import type { RouteName } from "./route";
+
+export type QueueItem = {
+  id: string;
+  name: string;
+  previewUrl: string;
+  day: string;
+  roomId: string;
+  slotId: string;
+  capturedAt: string;
+  captureSource: CaptureSource;
+  captureNote: string;
+  width: number;
+  height: number;
+  byteSize: number;
+};
+
+export type AppState = {
+  mode: "mock" | "firebase";
+  user: SessionUser | null;
+  denied: string | null;
+  toast: string | null;
+  undoIgnoreId: string | null;
+  loading: boolean;
+  busy: boolean;
+  route: RouteName;
+  date: string | null;
+  roomId: string | null;
+  slotId: string | null;
+  dayFilter: "real" | "test" | "all";
+  boardFilter: "all" | "missing" | "suspect" | "caution";
+  starredScope: "real" | "all";
+  rooms: Room[];
+  days: ExamDay[];
+  shots: Shot[];
+  starred: Shot[];
+  knownAps: KnownAp[];
+  ignoreRules: IgnoreRule[];
+  threshold: number;
+  allowed: AllowedUser[];
+  comments: Record<string, Comment[]>;
+  queue: QueueItem[];
+  ignoreDraftKey: string | null;
+  editor: ExamDay | null;
+  parseNotes: string;
+  ignoreRoomId: string;
+  decor: Map<string, DecoratedShot>;
+};
+
+export type IgnoreMatchLabel = Record<IgnoreMatch, string>;

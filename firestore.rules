@@ -1,0 +1,257 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+    function email() {
+      return request.auth.token.email.lower();
+    }
+    function isBootstrapAdmin() {
+      return signedIn() && email() in ['ham@e-mirim.hs.kr', 'progh2@gmail.com'];
+    }
+    function allowDoc() {
+      return get(/databases/$(database)/documents/allowedUsers/$(email()));
+    }
+    function isListed() {
+      return signedIn() && exists(/databases/$(database)/documents/allowedUsers/$(email()));
+    }
+    function isAllowed() {
+      return isBootstrapAdmin() || isListed();
+    }
+    function isAdmin() {
+      return isBootstrapAdmin() || (isListed() && allowDoc().data.role == 'admin');
+    }
+    function shortId(value) {
+      return value is string && value.matches('^[A-Za-z0-9_\\-]{1,40}$');
+    }
+
+    match /allowedUsers/{emailId} {
+      function validAllowed() {
+        return request.resource.data.keys().hasOnly(['email', 'role', 'displayName', 'addedBy', 'addedAt'])
+          && request.resource.data.email == emailId
+          && request.resource.data.email == request.resource.data.email.lower()
+          && request.resource.data.email.matches('^[^/\\s]+@[^/\\s]+\\.[^/\\s]+$')
+          && request.resource.data.role in ['admin', 'teacher']
+          && request.resource.data.displayName is string
+          && request.resource.data.displayName.size() <= 40
+          && request.resource.data.addedBy is string
+          && request.resource.data.addedBy.size() < 120
+          && request.resource.data.addedAt is timestamp;
+      }
+      allow get: if isAllowed() && (isAdmin() || emailId == email());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && validAllowed() && request.resource.data.addedBy == email();
+      allow update: if isAdmin() && validAllowed()
+        && request.resource.data.addedBy == resource.data.addedBy
+        && request.resource.data.addedAt == resource.data.addedAt
+        && request.resource.data.email == resource.data.email
+        && (!(emailId in ['ham@e-mirim.hs.kr', 'progh2@gmail.com']) || request.resource.data.role == 'admin');
+      allow delete: if isAdmin() && !(emailId in ['ham@e-mirim.hs.kr', 'progh2@gmail.com']);
+    }
+
+    match /rooms/{roomId} {
+      function validRoom() {
+        return request.resource.data.keys().hasOnly(['name', 'order', 'active'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 40
+          && request.resource.data.order is int
+          && request.resource.data.order >= 0
+          && request.resource.data.order < 500
+          && request.resource.data.active is bool;
+      }
+      allow read: if isAllowed();
+      allow create, update: if isAdmin() && validRoom();
+      allow delete: if isAdmin();
+    }
+
+    match /knownAps/{apId} {
+      function validAp() {
+        return request.resource.data.keys().hasOnly(['ssid', 'bssid', 'note'])
+          && request.resource.data.ssid is string
+          && request.resource.data.ssid.size() > 0
+          && request.resource.data.ssid.size() <= 64
+          && request.resource.data.bssid is string
+          && request.resource.data.bssid.size() <= 17
+          && request.resource.data.note is string
+          && request.resource.data.note.size() <= 120;
+      }
+      allow read: if isAllowed();
+      allow create, update: if isAdmin() && validAp();
+      allow delete: if isAdmin();
+    }
+
+    match /ignoreRules/{ruleId} {
+      function ignoreShape() {
+        return request.resource.data.keys().hasOnly(['scope', 'roomId', 'match', 'value', 'note', 'addedBy'])
+          && request.resource.data.scope in ['room', 'school']
+          && request.resource.data.roomId is string
+          && (request.resource.data.scope == 'school'
+            ? request.resource.data.roomId == ''
+            : shortId(request.resource.data.roomId))
+          && request.resource.data.match in ['ssid', 'bssid', 'contains', 'prefix']
+          && request.resource.data.value is string
+          && request.resource.data.value.size() > 0
+          && request.resource.data.value.size() <= 64
+          && request.resource.data.note is string
+          && request.resource.data.note.size() <= 80
+          && request.resource.data.addedBy is string
+          && request.resource.data.addedBy.size() < 120;
+      }
+      allow read: if isAllowed();
+      allow create: if isAllowed() && ignoreShape() && request.resource.data.addedBy == email();
+      allow update: if isAllowed() && ignoreShape()
+        && request.resource.data.addedBy == resource.data.addedBy;
+      allow delete: if isAllowed();
+    }
+
+    match /config/{docId} {
+      allow read: if isAllowed() && docId == 'analysis';
+      allow create, update: if isAdmin()
+        && docId == 'analysis'
+        && request.resource.data.keys().hasOnly(['signalThresholdDbm'])
+        && request.resource.data.signalThresholdDbm is int
+        && request.resource.data.signalThresholdDbm >= -120
+        && request.resource.data.signalThresholdDbm <= -20;
+      allow delete: if false;
+    }
+
+    match /examDays/{dayId} {
+      function validDay() {
+        return request.resource.data.keys().hasOnly(['date', 'title', 'kind', 'slots', 'na', 'updatedAt', 'updatedBy'])
+          && request.resource.data.date == dayId
+          && dayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.title is string
+          && request.resource.data.title.size() > 0
+          && request.resource.data.title.size() <= 80
+          && request.resource.data.kind in ['real', 'test']
+          && request.resource.data.slots is list
+          && request.resource.data.slots.size() > 0
+          && request.resource.data.slots.size() <= 16
+          && request.resource.data.na is list
+          && request.resource.data.na.size() <= 400
+          && request.resource.data.updatedBy == email()
+          && request.resource.data.updatedAt is timestamp;
+      }
+      allow read: if isAllowed();
+      allow create, update: if isAllowed() && validDay();
+      allow delete: if isAllowed();
+    }
+
+    match /screenshots/{shotId} {
+      function shotCreate() {
+        return request.resource.data.keys().hasOnly([
+          'day', 'roomId', 'slotId', 'fileName', 'contentType', 'byteSize', 'width', 'height',
+          'imageUrl', 'storagePath', 'capturedAt', 'captureSource', 'captureNote', 'starred',
+          'analysisStatus', 'status', 'statusSource', 'opinion', 'aiNote', 'flags', 'networks',
+          'uploadedBy', 'uploadedByName', 'uploadedAt', 'analyzedAt'
+        ])
+          && request.resource.data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && shortId(request.resource.data.roomId)
+          && shortId(request.resource.data.slotId)
+          && request.resource.data.fileName is string
+          && request.resource.data.fileName.size() > 0
+          && request.resource.data.fileName.size() < 180
+          && request.resource.data.contentType == 'image/jpeg'
+          && request.resource.data.byteSize is int
+          && request.resource.data.byteSize > 0
+          && request.resource.data.byteSize < 5 * 1024 * 1024
+          && request.resource.data.width is int
+          && request.resource.data.height is int
+          && request.resource.data.width >= 0
+          && request.resource.data.height >= 0
+          && request.resource.data.width <= 10000
+          && request.resource.data.height <= 10000
+          && request.resource.data.imageUrl is string
+          && request.resource.data.imageUrl.matches('^https://.+')
+          && request.resource.data.imageUrl.size() < 4000
+          && request.resource.data.storagePath == 'screenshots/' + request.resource.data.day + '/' + shotId + '.jpg'
+          && request.resource.data.capturedAt is timestamp
+          && request.resource.data.capturedAt > timestamp.date(2020, 1, 1)
+          && request.resource.data.capturedAt < timestamp.date(2100, 1, 1)
+          && request.resource.data.captureSource in ['exif', 'filename', 'statusbar', 'lastModified', 'manual']
+          && request.resource.data.captureNote is string
+          && request.resource.data.captureNote.size() < 300
+          && request.resource.data.starred == false
+          && request.resource.data.analysisStatus == 'pending'
+          && request.resource.data.status == '미분석'
+          && request.resource.data.statusSource == 'none'
+          && request.resource.data.opinion == ''
+          && request.resource.data.aiNote == ''
+          && request.resource.data.flags is list
+          && request.resource.data.flags.size() == 0
+          && request.resource.data.networks is list
+          && request.resource.data.networks.size() == 0
+          && request.resource.data.uploadedBy == email()
+          && request.resource.data.uploadedByName is string
+          && request.resource.data.uploadedByName.size() <= 40
+          && request.resource.data.uploadedAt is timestamp
+          && request.resource.data.uploadedAt > request.time - duration.value(10, 'm')
+          && request.resource.data.uploadedAt < request.time + duration.value(2, 'm')
+          && request.resource.data.analyzedAt == null;
+      }
+      function shotUpdate() {
+        return request.resource.data.keys().hasOnly([
+          'day', 'roomId', 'slotId', 'fileName', 'contentType', 'byteSize', 'width', 'height',
+          'imageUrl', 'storagePath', 'capturedAt', 'captureSource', 'captureNote', 'starred',
+          'analysisStatus', 'status', 'statusSource', 'opinion', 'aiNote', 'flags', 'networks',
+          'uploadedBy', 'uploadedByName', 'uploadedAt', 'analyzedAt'
+        ])
+          && request.resource.data.day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && shortId(request.resource.data.roomId)
+          && shortId(request.resource.data.slotId)
+          && request.resource.data.fileName == resource.data.fileName
+          && request.resource.data.contentType == resource.data.contentType
+          && request.resource.data.byteSize == resource.data.byteSize
+          && request.resource.data.width == resource.data.width
+          && request.resource.data.height == resource.data.height
+          && request.resource.data.imageUrl == resource.data.imageUrl
+          && request.resource.data.storagePath == resource.data.storagePath
+          && request.resource.data.uploadedBy == resource.data.uploadedBy
+          && request.resource.data.uploadedByName == resource.data.uploadedByName
+          && request.resource.data.uploadedAt == resource.data.uploadedAt
+          && request.resource.data.capturedAt is timestamp
+          && request.resource.data.captureSource in ['exif', 'filename', 'statusbar', 'lastModified', 'manual']
+          && request.resource.data.captureNote is string
+          && request.resource.data.captureNote.size() < 300
+          && request.resource.data.starred is bool
+          && request.resource.data.analysisStatus in ['pending', 'done', 'error']
+          && request.resource.data.status in ['미분석', '정상', '주의', '의심']
+          && request.resource.data.statusSource in ['ai', 'teacher', 'none']
+          && request.resource.data.opinion is string
+          && request.resource.data.opinion.size() < 4000
+          && request.resource.data.aiNote is string
+          && request.resource.data.aiNote.size() < 4000
+          && request.resource.data.flags is list
+          && request.resource.data.flags.size() <= 20
+          && request.resource.data.networks is list
+          && request.resource.data.networks.size() <= 80
+          && (request.resource.data.analyzedAt == null || request.resource.data.analyzedAt is timestamp);
+      }
+      allow read: if isAllowed();
+      allow create: if isAllowed() && shotCreate();
+      allow update: if isAllowed() && shotUpdate();
+      allow delete: if isAllowed() && (isAdmin() || resource.data.uploadedBy == email());
+
+      match /comments/{commentId} {
+        function validComment() {
+          return request.resource.data.keys().hasOnly(['text', 'authorEmail', 'authorName', 'createdAt'])
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0
+            && request.resource.data.text.size() <= 500
+            && request.resource.data.authorEmail == email()
+            && request.resource.data.authorName is string
+            && request.resource.data.authorName.size() <= 40
+            && request.resource.data.createdAt is timestamp;
+        }
+        allow read: if isAllowed();
+        allow create: if isAllowed() && validComment();
+        allow update: if false;
+        allow delete: if isAllowed() && (isAdmin() || resource.data.authorEmail == email());
+      }
+    }
+  }
+}

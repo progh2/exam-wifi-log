@@ -1,0 +1,26 @@
+{
+  "name": "exam-wifi-log",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "시험장 무선망 점검 기록 (GitHub Pages + Firebase)",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "test": "vitest run"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/progh2/exam-wifi-log.git"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "firebase": "^12.19.0"
+  },
+  "devDependencies": {
+    "typescript": "5.9",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  }
+}
