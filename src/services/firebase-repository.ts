@@ -28,6 +28,7 @@ import {
 } from "firebase/firestore";
 import { deleteObject, getDownloadURL, getStorage, ref, uploadBytes } from "firebase/storage";
 import { BOOTSTRAP_ADMINS, DEFAULT_THRESHOLD_DBM } from "../config";
+import { normalizeBands } from "../lib/bands";
 import { defaultRooms } from "../lib/defaults";
 import type {
   AllowedUser,
@@ -356,6 +357,7 @@ function shotToDoc(shot: Shot, creating: boolean): DocumentData {
     aiNote: creating ? "" : shot.aiNote.slice(0, 3999),
     flags: creating ? [] : shot.flags.slice(0, 20),
     networks: creating ? [] : shot.networks.slice(0, 80).map(networkToDoc),
+    coveredBands: creating ? [] : normalizeBands(shot.coveredBands ?? []),
     uploadedBy: shot.uploadedBy,
     uploadedByName: shot.uploadedByName.slice(0, 40),
     uploadedAt: Timestamp.fromDate(new Date()),
@@ -379,6 +381,7 @@ function patchToDoc(patch: Partial<Shot>): DocumentData {
   if (patch.aiNote != null) data.aiNote = patch.aiNote.slice(0, 3999);
   if (patch.flags != null) data.flags = patch.flags.slice(0, 20);
   if (patch.networks != null) data.networks = patch.networks.slice(0, 80).map(networkToDoc);
+  if (patch.coveredBands != null) data.coveredBands = normalizeBands(patch.coveredBands);
   if (patch.analyzedAt != null) data.analyzedAt = patch.analyzedAt ? Timestamp.fromDate(new Date(patch.analyzedAt)) : null;
   return data;
 }
@@ -418,6 +421,7 @@ function shotFrom(id: string, data: DocumentData): Shot {
     aiNote: String(data.aiNote ?? ""),
     flags: Array.isArray(data.flags) ? data.flags.map(String) : [],
     networks: Array.isArray(data.networks) ? data.networks.map(networkFrom) : [],
+    coveredBands: Array.isArray(data.coveredBands) ? normalizeBands(data.coveredBands.map(String)) : undefined,
     uploadedBy: String(data.uploadedBy ?? ""),
     uploadedByName: String(data.uploadedByName ?? ""),
     uploadedAt: iso(data.uploadedAt),

@@ -1,12 +1,15 @@
+import { normalizeBands } from "./bands";
 import type { Band, Network, Slot, TimetableDraft, WifiRead } from "../types";
 
 export function parseWifiRead(text: string): WifiRead {
   const data = readObject(text);
   const networks = Array.isArray(data.networks) ? data.networks.map(readNetwork).filter((item) => item != null) : [];
+  const coveredRaw = Array.isArray(data.coveredBands) ? data.coveredBands.map(asBand) : [];
   return {
     networks,
     opinion: asString(data.opinion).slice(0, 2000),
     statusBarTime: asString(data.statusBarTime).slice(0, 16),
+    coveredBands: normalizeBands(coveredRaw),
   };
 }
 
@@ -64,7 +67,8 @@ function normalizeHm(value: string): string | null {
 }
 
 function asBand(value: unknown): Band {
-  const text = asString(value);
+  const text = asString(value).trim().toLowerCase();
+  if (!text || text === "unknown" || text === "none" || text === "null") return "";
   if (text.startsWith("2.4") || text === "2") return "2.4";
   if (text.startsWith("5")) return "5";
   if (text.startsWith("6")) return "6";

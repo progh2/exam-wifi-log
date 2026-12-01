@@ -1,7 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from "firebase/app-check";
 import { appCheckSiteKey, firebaseConfig, isFirebaseConfigured } from "./config";
-import { FirebaseAi, MockAi } from "./services/ai";
 import { FirebaseRepository } from "./services/firebase-repository";
 import { MockRepository } from "./services/mock-repository";
 import { Controller } from "./ui/controller";
@@ -14,7 +13,7 @@ if (isFirebaseConfigured()) {
       isTokenAutoRefreshEnabled: true,
     });
   }
-  new Controller(new FirebaseRepository(app), new FirebaseAi(app)).start();
+  new Controller(new FirebaseRepository(app), app).start();
 } else {
-  new Controller(new MockRepository(), new MockAi()).start();
+  new Controller(new MockRepository(), null).start();
 }

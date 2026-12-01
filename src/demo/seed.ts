@@ -1,4 +1,4 @@
-import type { AllowedUser, Comment, ExamDay, IgnoreRule, KnownAp, Network, Room, Shot } from "../types";
+import type { AllowedUser, Comment, ExamDay, IgnoreRule, KnownAp, Network, RequiredBand, Room, Shot } from "../types";
 import { DEFAULT_THRESHOLD_DBM } from "../config";
 import { decorateShots } from "../lib/heuristics";
 import { defaultKnownAps, defaultRooms, defaultSlots, naKey } from "../lib/defaults";
@@ -8,7 +8,7 @@ export const DEMO_REAL = "2026-12-08";
 export const DEMO_TEST = "2026-12-03";
 
 export type MockDb = {
-  version: 1;
+  version: 2;
   rooms: Room[];
   days: ExamDay[];
   shots: Shot[];
@@ -120,6 +120,8 @@ export function buildDemo(): MockDb {
       clock: "07:40:00",
       file: "Screenshot_20261208_074000_WiFi.jpg",
       networks: school(-47),
+      coveredBands: ["2.4", "5"],
+      aiNote: "6GHz 탭 화면이 없습니다.",
       image: normalSvg,
     }),
     shot({
@@ -209,7 +211,7 @@ export function buildDemo(): MockDb {
   applyDecor(realShots, rooms, knownAps, ignoreRules);
   applyDecor(testShots, rooms, knownAps, ignoreRules);
   return {
-    version: 1,
+    version: 2,
     rooms,
     days,
     shots,
@@ -262,6 +264,8 @@ function shot(input: {
   networks: Network[];
   image: string;
   starred?: boolean;
+  coveredBands?: RequiredBand[];
+  aiNote?: string;
 }): Shot {
   const day = input.day ?? DEMO_REAL;
   return {
@@ -284,9 +288,10 @@ function shot(input: {
     status: "정상",
     statusSource: "ai",
     opinion: "",
-    aiNote: "",
+    aiNote: input.aiNote ?? "",
     flags: [],
     networks: input.networks,
+    coveredBands: input.coveredBands ?? ["2.4", "5", "6"],
     uploadedBy: "progh2@gmail.com",
     uploadedByName: "홍길동",
     uploadedAt: `${day}T${input.clock}+09:00`,
