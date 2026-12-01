@@ -2,11 +2,13 @@ export type AiFailureKind = "no-key" | "auth" | "rate" | "model" | "network" | "
 
 export class AiFailure extends Error {
   readonly kind: AiFailureKind;
+  readonly status: number | undefined;
 
-  constructor(kind: AiFailureKind, message: string) {
+  constructor(kind: AiFailureKind, message: string, status?: number) {
     super(message);
     this.name = "AiFailure";
     this.kind = kind;
+    this.status = status;
   }
 }
 
@@ -32,15 +34,29 @@ export function kindFromHttp(status: number, body: string): AiFailureKind {
 
 export function classifyAiError(error: unknown): { kind: AiFailureKind; message: string } {
   if (error instanceof AiFailure) {
-    if (error.kind === "rate") return { kind: "rate", message: AI_MESSAGES.rate };
-    if (error.kind === "no-key" || error.kind === "model") return { kind: error.kind, message: error.message || AI_MESSAGES[error.kind] };
-    return { kind: error.kind, message: AI_MESSAGES[error.kind] };
+    return { kind: error.kind, message: explainAi(error.kind, error.status, error.message) };
   }
   const text = error instanceof Error ? error.message : String(error ?? "");
   const status = Number(/\[(\d{3})\]/.exec(text)?.[1] ?? "");
   if (/failed to fetch|networkerror|network error|timeout|load failed|ecconn|enotfound/i.test(text) || error instanceof TypeError) {
-    return { kind: "network", message: AI_MESSAGES.network };
+    return { kind: "network", message: explainAi("network", undefined, text) };
   }
-  const kind = Number.isFinite(status) && status >= 400 ? kindFromHttp(status, text) : kindFromHttp(0, text);
-  return { kind, message: AI_MESSAGES[kind] };
+  const code = Number.isFinite(status) && status >= 400 ? status : undefined;
+  const kind = code != null ? kindFromHttp(code, text) : kindFromHttp(0, text);
+  return { kind, message: explainAi(kind, code, text) };
+}
+
+function explainAi(kind: AiFailureKind, status: number | undefined, raw: string): string {
+  const korean = AI_MESSAGES[kind];
+  if (kind === "no-key") return korean;
+  const detail = raw
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 240);
+  const noise = !detail || detail === "network" || detail === "429" || detail === korean;
+  const statusText = status ? `HTTP ${status}` : "";
+  if (noise && !statusText) return korean;
+  if (noise) return `${korean} (${statusText})`;
+  return statusText ? `${korean} ${statusText}. ${detail}` : `${korean} ${detail}`;
 }

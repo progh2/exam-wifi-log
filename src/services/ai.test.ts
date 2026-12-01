@@ -16,7 +16,7 @@ import {
   buildOpenAiWifiRequest,
   sortModels,
 } from "./ai-request";
-import { enumsContainEmpty } from "./ai-schema";
+import { enumsContainEmpty, wifiJsonSchema } from "./ai-schema";
 import {
   AI_SETUP_NOTICE,
   clearAiKeys,
@@ -49,6 +49,11 @@ describe("AI 스키마", () => {
     expect(anthropic.headers["anthropic-version"]).toBe("2023-06-01");
     expect(anthropic.headers["anthropic-dangerous-direct-browser-access"]).toBe("true");
     expect(JSON.stringify(anthropic.body)).toContain('"type":"base64"');
+    expect(JSON.stringify(openai.body)).toContain('"strict":true');
+    expect(JSON.stringify(openai.body)).not.toContain('"temperature"');
+    expect(JSON.stringify(anthropic.body)).not.toContain("additionalProperties");
+    const networkRequired = wifiJsonSchema().properties?.networks?.items?.required ?? [];
+    expect(networkRequired).toEqual(["ssid", "bssid", "band", "channel", "signalDbm", "hidden"]);
     expect(wifiPrompt({ threshold: -70, knownSummary: "", ignoreSummary: "" })).toContain("coveredBands");
     expect(wifiPrompt({ threshold: -70, knownSummary: "", ignoreSummary: "" })).toContain("unknown");
   });
@@ -81,6 +86,11 @@ describe("AI 실패와 여러 장", () => {
     expect(schemaError.kind).toBe("other");
     expect(schemaError.message).not.toContain("firebasevertexai");
     expect(schemaError.message).toContain("다시 분석");
+    expect(schemaError.message).toContain("HTTP 400");
+    expect(schemaError.message).toContain("cannot be empty");
+    const provider = classifyAiError(new AiFailure("other", "Invalid schema for response_format: missing required", 400));
+    expect(provider.message).toContain("HTTP 400");
+    expect(provider.message).toContain("Invalid schema");
   });
 
   it("429는 기다렸다가 다시 시도하고, 계속이면 나중에 분석으로 남긴다", async () => {

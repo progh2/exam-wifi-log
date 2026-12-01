@@ -26,7 +26,28 @@ export function effectiveBands(shot: BandCarrier): RequiredBand[] {
   return normalizeBands((shot.networks ?? []).map((network) => network.band));
 }
 
-/** 분석 직후 자동 체크. 네트워크 대역과 화면 탭에서 읽은 대역을 합칩니다. */
+/** 분석이 실패하면 이전 대역으로 되돌릴 수 있게 복사합니다. */
+export function captureBands(shot: { coveredBands?: readonly string[] | null; networks: readonly { band: string }[] }): {
+  hadBands: boolean;
+  bands: string[];
+  networks: { band: string }[];
+} {
+  return {
+    hadBands: shot.coveredBands != null,
+    bands: [...(shot.coveredBands ?? [])],
+    networks: shot.networks.map((network) => ({ ...network })),
+  };
+}
+
+export function restoreBands<T extends { coveredBands?: string[] | undefined; networks: { band: string }[] }>(
+  shot: T,
+  saved: { hadBands: boolean; bands: string[]; networks: { band: string }[] },
+): void {
+  shot.networks = saved.networks as T["networks"];
+  if (saved.hadBands) shot.coveredBands = [...saved.bands] as T["coveredBands"];
+  else delete shot.coveredBands;
+}
+
 export function bandsFromRead(covered: readonly string[], networks: readonly { band: string }[]): RequiredBand[] {
   return normalizeBands([...covered, ...networks.map((network) => network.band)]);
 }

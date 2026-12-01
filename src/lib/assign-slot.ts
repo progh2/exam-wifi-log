@@ -40,6 +40,18 @@ export function assignSlot(when: Date, slots: Slot[]): SlotAssignment | null {
   };
 }
 
+/** 연 칸이나 고른 교시가 있으면 찍은 시각보다 그 칸을 우선합니다. */
+export function chooseUploadSlot(input: {
+  selectedSlotId?: string | null;
+  slots: { id: string }[];
+  timeSlotId?: string | null;
+}): string | null {
+  const known = new Set(input.slots.map((slot) => slot.id));
+  if (input.selectedSlotId && known.has(input.selectedSlotId)) return input.selectedSlotId;
+  if (input.timeSlotId && known.has(input.timeSlotId)) return input.timeSlotId;
+  return input.slots[0]?.id ?? null;
+}
+
 function distance(minutes: number, range: { start: number; end: number }): number {
   if (minutes < range.start) return range.start - minutes;
   if (minutes > range.end) return minutes - range.end;

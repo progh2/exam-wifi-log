@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildDemo } from "../demo/seed";
-import { assignSlot } from "./assign-slot";
-import { bandsFromRead, cellBandCheck, effectiveBands, missingBandText, normalizeBands } from "./bands";
+import { assignSlot, chooseUploadSlot } from "./assign-slot";
+import { bandsFromRead, captureBands, cellBandCheck, effectiveBands, missingBandText, normalizeBands, restoreBands } from "./bands";
 import { parseScreenshotName } from "./capture-time";
 import { cellSummary, pickInitialDate, visibleDays } from "./cells";
 import { defaultSlots } from "./defaults";
@@ -11,6 +11,7 @@ import { decorateShots, evaluateShot, resolveIgnore } from "./heuristics";
 import { parseWifiRead } from "./parse-ai";
 import { applyDraft } from "./timetable";
 import { wallClockToDate, wallToDate } from "./time";
+import { href, parseHash } from "../ui/route";
 import type { IgnoreRule, Network } from "../types";
 
 const rooms = { "r-1-1": "1-1", "r-2-2": "2-2" };
@@ -37,6 +38,7 @@ describe("시각", () => {
   it("찍은 시각이 교시 안에 있으면 그 교시를 고른다", () => {
     const assigned = assignSlot(wallToDate("2026-12-08", "09:10:00"), defaultSlots());
     expect(assigned).toMatchObject({ slotId: "p1", confidence: "high" });
+    expect(assignSlot(wallToDate("2026-12-01", "22:05:46"), defaultSlots())?.slotId).toBe("p4");
     const gap = assignSlot(wallToDate("2026-12-08", "08:22:00"), defaultSlots());
     expect(gap?.confidence).toBe("low");
   });
@@ -138,6 +140,36 @@ describe("예시 데이터", () => {
 });
 
 describe("대역 점검", () => {
+  it("연 칸이 있으면 저녁 시각의 4교시보다 그 칸에 올린다", () => {
+    const evening = assignSlot(wallToDate("2026-12-01", "22:05:46"), defaultSlots());
+    expect(chooseUploadSlot({
+      selectedSlotId: "p1",
+      slots: defaultSlots(),
+      timeSlotId: evening?.slotId,
+    })).toBe("p1");
+    expect(chooseUploadSlot({ slots: defaultSlots(), timeSlotId: evening?.slotId })).toBe("p4");
+    expect(parseHash("#/d/2026-12-08/upload/r-1-1/p1")).toEqual({
+      route: "upload",
+      date: "2026-12-08",
+      roomId: "r-1-1",
+      slotId: "p1",
+    });
+    expect(href("upload", "2026-12-08", "r-1-1", "p1")).toBe("#/d/2026-12-08/upload/r-1-1/p1");
+  });
+
+  it("분석이 실패하면 이미 있던 대역을 비우지 않는다", () => {
+    const shot = {
+      coveredBands: ["2.4"],
+      networks: [{ band: "2.4", ssid: "SCHOOL" }],
+    };
+    const saved = captureBands(shot);
+    shot.coveredBands = [];
+    shot.networks = [];
+    restoreBands(shot, saved);
+    expect(shot.coveredBands).toEqual(["2.4"]);
+    expect(shot.networks[0]?.ssid).toBe("SCHOOL");
+  });
+
   it("네트워크 대역과 화면 탭을 합치고, 한 장이 여러 대역을 채운다", () => {
     expect(bandsFromRead(["6"], [{ band: "2.4" }, { band: "5" }, { band: "" }])).toEqual(["2.4", "5", "6"]);
     expect(effectiveBands({ coveredBands: ["6"], networks: [] })).toEqual(["6"]);

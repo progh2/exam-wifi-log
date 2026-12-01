@@ -1,4 +1,4 @@
-import { timetableJsonSchema, wifiJsonSchema, type JsonSchema } from "./ai-schema";
+import { schemaForAnthropic, timetableJsonSchema, wifiJsonSchema, type JsonSchema } from "./ai-schema";
 
 export type AiHttpRequest = {
   url: string;
@@ -46,7 +46,6 @@ export function buildOpenAiChatRequest(input: {
       headers: openAiHeaders(input.key),
       body: {
         model: input.model,
-        temperature: temperatureFor(input.model),
         input: [
           {
             role: "user",
@@ -60,7 +59,7 @@ export function buildOpenAiChatRequest(input: {
           format: {
             type: "json_schema",
             name: input.schemaName,
-            strict: false,
+            strict: true,
             schema: input.schema,
           },
         },
@@ -72,7 +71,6 @@ export function buildOpenAiChatRequest(input: {
     headers: openAiHeaders(input.key),
     body: {
       model: input.model,
-      temperature: temperatureFor(input.model),
       messages: [
         {
           role: "user",
@@ -86,7 +84,7 @@ export function buildOpenAiChatRequest(input: {
         type: "json_schema",
         json_schema: {
           name: input.schemaName,
-          strict: false,
+          strict: true,
           schema: input.schema,
         },
       },
@@ -112,13 +110,12 @@ export function buildAnthropicMessageRequest(input: {
     headers: anthropicHeaders(input.key),
     body: {
       model: input.model,
-      max_tokens: 8192,
-      temperature: 0.2,
+      max_tokens: 4096,
       tools: [
         {
           name: input.toolName,
           description: "읽어 온 내용을 이 스키마로만 반환합니다.",
-          input_schema: input.schema,
+          input_schema: schemaForAnthropic(input.schema),
         },
       ],
       tool_choice: { type: "tool", name: input.toolName },
@@ -175,10 +172,6 @@ export function buildAnthropicTimetableRequest(input: {
   return buildAnthropicMessageRequest({ ...input, toolName: "record_timetable", schema: timetableJsonSchema() });
 }
 
-function temperatureFor(model: string): number | undefined {
-  return /^o\d/i.test(model) ? undefined : 0.2;
-}
-
 export function modelSeesImages(provider: "openai" | "anthropic", id: string): boolean {
   if (provider === "anthropic") {
     if (/claude-instant|^claude-2/i.test(id)) return false;
@@ -211,6 +204,14 @@ export function openAiText(payload: unknown): string {
   const choices = Array.isArray(record.choices) ? record.choices : [];
   const message = choices[0] && typeof choices[0] === "object" ? (choices[0] as { message?: { content?: unknown } }).message : undefined;
   if (typeof message?.content === "string") return message.content;
+  if (Array.isArray(message?.content)) {
+    const parts = message.content.map((part) => {
+      if (!part || typeof part !== "object") return "";
+      const text = (part as { text?: unknown }).text;
+      return typeof text === "string" ? text : "";
+    }).filter(Boolean);
+    if (parts.length) return parts.join("\n");
+  }
   if (typeof record.output_text === "string") return record.output_text;
   const output = Array.isArray(record.output) ? record.output : [];
   for (const item of output) {

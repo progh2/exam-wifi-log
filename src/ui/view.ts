@@ -35,7 +35,7 @@ export function renderApp(state: AppState): string {
           </div>
         </div>
         <nav class="nav">
-          ${NAV.map(([route, label, name]) => `<a href="${href(route, state.date)}" aria-current="${currentNav(state.route, route) ? "page" : "false"}">${icon(icons[name])}<span>${label}</span></a>`).join("")}
+          ${NAV.map(([route, label, name]) => `<a href="${href(route, state.date, route === "upload" ? state.roomId ?? undefined : undefined, route === "upload" ? state.slotId ?? undefined : undefined)}" aria-current="${currentNav(state.route, route) ? "page" : "false"}">${icon(icons[name])}<span>${label}</span></a>`).join("")}
         </nav>
       </header>
       ${state.mode === "mock" ? `<div class="banner">모의 모드입니다. 예시 이름은 홍길동이고, 화면 속 무선랜은 샘플입니다. 이 브라우저에만 저장됩니다.</div>` : ""}
@@ -187,12 +187,12 @@ function renderCell(state: AppState): string {
     <p class="small"><a href="${href("dashboard", day.date)}">현황</a></p>
     <div class="spread">
       <h1>${esc(room.name)} · ${esc(slot.name)}</h1>
-      <a class="btn" href="${href("upload", day.date)}">스크린샷 올리기</a>
+      <a class="btn" href="${href("upload", day.date, room.id, slot.id)}">스크린샷 올리기</a>
     </div>
     <p class="small">${esc(formatDayHeading(day.date))} · ${day.kind === "test" ? "테스트" : "실전 고사"} · ${esc(slot.start)}–${esc(slot.end)}</p>
     ${aiNoticeHtml(state)}
     <button class="btn" data-action="toggle-na" data-room="${esc(room.id)}" data-slot="${esc(slot.id)}">${na ? "해당 없음 해제" : "이 칸을 해당 없음으로"}</button>
-    ${shots.length === 0 ? `<div class="empty"><h2>${na ? "해당 없음" : "점검 안 함"}</h2><p class="muted">${na ? "이 교실은 이 교시에 시험이 없습니다." : "이 교시 스크린샷이 없습니다."}</p>${na ? "" : `<a class="btn primary" href="${href("upload", day.date)}">스크린샷 올리기</a>`}</div>` : `${bandSummary(shots)}${shots.map((shot) => shotCard(state, shot, room.name)).join("")}`}`;
+    ${shots.length === 0 ? `<div class="empty"><h2>${na ? "해당 없음" : "점검 안 함"}</h2><p class="muted">${na ? "이 교실은 이 교시에 시험이 없습니다." : "이 교시 스크린샷이 없습니다."}</p>${na ? "" : `<a class="btn primary" href="${href("upload", day.date, room.id, slot.id)}">스크린샷 올리기</a>`}</div>` : `${bandSummary(shots)}${shots.map((shot) => shotCard(state, shot, room.name)).join("")}`}`;
 }
 
 function bandSummary(shots: Shot[]): string {
