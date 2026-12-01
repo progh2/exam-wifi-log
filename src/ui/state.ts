@@ -27,6 +27,8 @@ export type QueueItem = {
   width: number;
   height: number;
   byteSize: number;
+  /** 사용자가 연 칸이거나 목록에서 고른 교시면 시각으로 다시 옮기지 않습니다. */
+  lockSlot: boolean;
 };
 
 export type AppState = {

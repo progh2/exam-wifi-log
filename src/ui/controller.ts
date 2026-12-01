@@ -16,10 +16,10 @@ import {
   type AiProvider,
 } from "../services/ai-settings";
 import type { Repository } from "../services/repository";
-import { assignSlot } from "../lib/assign-slot";
-import { bandsFromRead, effectiveBands, isRequiredBand, normalizeBands } from "../lib/bands";
+import { assignSlot, chooseUploadSlot } from "../lib/assign-slot";
+import { bandsFromRead, captureBands, effectiveBands, isRequiredBand, normalizeBands, restoreBands } from "../lib/bands";
 import { applyStatusBar, detectCaptureTime } from "../lib/capture-time";
-import { compressImage } from "../lib/compress";
+import { compressForAi, compressImage } from "../lib/compress";
 import { defaultSlots, naKey, suggestedSchoolIgnores } from "../lib/defaults";
 import { decorateAll, evaluateShot } from "../lib/heuristics";
 import { pickInitialDate, visibleDays } from "../lib/cells";
@@ -297,7 +297,11 @@ export class Controller {
         item.roomId = target.value;
         localStorage.setItem(LAST_ROOM, target.value);
       }
-      if (action === "queue-slot") item.slotId = target.value;
+      if (action === "queue-slot") {
+        item.slotId = target.value;
+        item.lockSlot = true;
+      }
+      if (action === "queue-room") item.lockSlot = true;
       if (action === "queue-day") item.day = target.value;
       return;
     }
@@ -384,15 +388,22 @@ export class Controller {
       const captureDay = seoulYmd(detected.date);
       const day = this.state.days.find((item) => item.date === captureDay)?.date ?? this.state.date ?? captureDay;
       const plan = this.state.days.find((item) => item.date === day);
-      const assigned = assignSlot(detected.date, plan?.slots ?? defaultSlots());
-      const note = day === captureDay ? `${detected.note} ${assigned?.note ?? ""}` : `${detected.note} 찍은 날짜가 고사일 목록에 없어 선택한 날짜에 넣습니다.`;
+      const slots = plan?.slots ?? defaultSlots();
+      const assigned = assignSlot(detected.date, slots);
+      const selectedRoom = this.state.roomId && rooms.some((room) => room.id === this.state.roomId) ? this.state.roomId : "";
+      const selectedSlot = chooseUploadSlot({ selectedSlotId: this.state.slotId, slots, timeSlotId: null });
+      const fromCell = Boolean(selectedRoom && selectedSlot && this.state.slotId === selectedSlot);
+      const note = fromCell
+        ? `${detected.note} 연 칸에 넣습니다.`
+        : day === captureDay ? `${detected.note} ${assigned?.note ?? ""}` : `${detected.note} 찍은 날짜가 고사일 목록에 없어 선택한 날짜에 넣습니다.`;
       const item: QueueItem = {
         id: crypto.randomUUID(),
         name: file.name,
         previewUrl: compressed.previewUrl,
         day,
-        roomId: remembered && rooms.some((room) => room.id === remembered) ? remembered : rooms[0]?.id ?? "",
-        slotId: assigned?.slotId ?? plan?.slots[0]?.id ?? "p1",
+        roomId: selectedRoom || (remembered && rooms.some((room) => room.id === remembered) ? remembered : rooms[0]?.id ?? ""),
+        slotId: fromCell ? selectedSlot! : (chooseUploadSlot({ slots, timeSlotId: assigned?.slotId }) ?? "p1"),
+        lockSlot: fromCell,
         capturedAt: detected.date.toISOString(),
         captureSource: detected.source,
         captureNote: note.trim(),
@@ -440,10 +451,11 @@ export class Controller {
 
   private async uploadQueue(): Promise<void> {
     if (!this.state.user || this.state.queue.length === 0) return;
+    this.syncQueueFromDom(this.state.queue);
     this.state.busy = true;
     this.render();
     const queue = [...this.state.queue];
-    const prepared: { shot: Shot; blob: Blob }[] = [];
+    const prepared: { shot: Shot; blob: Blob; keepSlot: boolean }[] = [];
     const result = await analyzeSavedShots(queue.length, {
       save: async (index) => {
         const item = queue[index];
@@ -481,12 +493,12 @@ export class Controller {
           analyzedAt: "",
         };
         await this.repo.saveShot(shot);
-        prepared[index] = { shot, blob };
+        prepared[index] = { shot, blob, keepSlot: item.lockSlot };
       },
       analyze: async (index) => {
         const row = prepared[index];
         if (!row) return;
-        await this.analyze(row.shot, row.blob);
+        await this.analyze(row.shot, row.blob, { keepSlot: row.keepSlot });
       },
       message: (error) => classifyAiError(error).message,
     });
@@ -529,14 +541,36 @@ export class Controller {
     this.render();
   }
 
-  private async analyze(shot: Shot, blob: Blob): Promise<void> {
+  private syncQueueFromDom(queue: QueueItem[]): void {
+    for (const item of queue) {
+      const slot = document.querySelector<HTMLSelectElement>(`select[data-action="queue-slot"][data-id="${item.id}"]`);
+      const room = document.querySelector<HTMLSelectElement>(`select[data-action="queue-room"][data-id="${item.id}"]`);
+      const day = document.querySelector<HTMLSelectElement>(`select[data-action="queue-day"][data-id="${item.id}"]`);
+      if (slot?.value && slot.value !== item.slotId) item.lockSlot = true;
+      if (slot?.value) item.slotId = slot.value;
+      if (room?.value) item.roomId = room.value;
+      if (day?.value) item.day = day.value;
+    }
+  }
+
+  private async modelImage(blob: Blob): Promise<Blob> {
+    try {
+      return await compressForAi(blob);
+    } catch {
+      return blob;
+    }
+  }
+
+  private async analyze(shot: Shot, blob: Blob, options?: { keepSlot?: boolean }): Promise<void> {
     const notice = setupNotice(this.state.mode, this.state.ai);
+    const savedBands = captureBands(shot);
+    const savedSlot = shot.slotId;
     if (notice) {
       await this.persistFailure(shot, new AiFailure(notice.includes("모델") ? "model" : "no-key", notice));
       throw new AiFailure(notice.includes("모델") ? "model" : "no-key", notice);
     }
     try {
-      const read = await this.client().readWifi(blob, {
+      const read = await this.client().readWifi(await this.modelImage(blob), {
         threshold: this.state.threshold,
         knownSummary: [...new Set(this.state.knownAps.map((ap) => ap.ssid))].join(", "),
         ignoreSummary: this.state.ignoreRules.slice(0, 30).map((rule) => `${rule.scope}:${rule.value}`).join(", "),
@@ -551,7 +585,7 @@ export class Controller {
         shot.capturedAt = applied.capturedAt.toISOString();
         shot.captureSource = applied.source;
         shot.captureNote = applied.note;
-        if (applied.source === "statusbar") {
+        if (!options?.keepSlot && applied.source === "statusbar") {
           const day = this.state.days.find((item) => item.date === shot.day);
           const assigned = day ? assignSlot(applied.capturedAt, day.slots) : null;
           if (assigned) shot.slotId = assigned.slotId;
@@ -583,6 +617,8 @@ export class Controller {
         slotId: shot.slotId,
       });
     } catch (error) {
+      restoreBands(shot, savedBands);
+      shot.slotId = savedSlot;
       await this.persistFailure(shot, error);
       throw error;
     }

@@ -1,4 +1,4 @@
-import { parseTimetableDraft, parseWifiRead } from "../lib/parse-ai";
+import { parseTimetableDraft, parseWifiRead, requireWifiJson } from "../lib/parse-ai";
 import type { TimetableDraft, WifiRead } from "../types";
 import type { AiClient, AiContext } from "./ai";
 import { blobToBase64 } from "./ai-bytes";
@@ -23,7 +23,11 @@ export class AnthropicClient implements AiClient {
       prompt: wifiPrompt(context),
       dataBase64: await blobToBase64(image),
     }));
-    return parseWifiRead(text);
+    try {
+      return parseWifiRead(requireWifiJson(text));
+    } catch (error) {
+      throw new AiFailure("other", error instanceof Error ? error.message : "응답을 읽지 못했습니다.");
+    }
   }
 
   async readTimetable(file: Blob, mime: string): Promise<TimetableDraft> {

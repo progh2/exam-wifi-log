@@ -1,6 +1,15 @@
 import { normalizeBands } from "./bands";
 import type { Band, Network, Slot, TimetableDraft, WifiRead } from "../types";
 
+export function requireWifiJson(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) throw new Error("응답 본문이 비어 있습니다.");
+  if (!/networks|coveredBands/.test(trimmed)) {
+    throw new Error(`응답이 와이파이 JSON이 아닙니다. ${trimmed.slice(0, 180)}`);
+  }
+  return trimmed;
+}
+
 export function parseWifiRead(text: string): WifiRead {
   const data = readObject(text);
   const networks = Array.isArray(data.networks) ? data.networks.map(readNetwork).filter((item) => item != null) : [];

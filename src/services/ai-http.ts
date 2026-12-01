@@ -24,10 +24,10 @@ export async function withRateRetry<T>(
 }
 
 export async function readResponse(response: Response): Promise<{ ok: true; json: unknown } | { ok: false; error: AiFailure }> {
-  if (response.status === 429) return { ok: false, error: new AiFailure("rate", "429") };
+  if (response.status === 429) return { ok: false, error: new AiFailure("rate", "429", 429) };
   if (!response.ok) {
     const body = await response.text();
-    return { ok: false, error: new AiFailure(kindFromHttp(response.status, body), body.slice(0, 500)) };
+    return { ok: false, error: new AiFailure(kindFromHttp(response.status, body), body.slice(0, 500), response.status) };
   }
   return { ok: true, json: await response.json() };
 }

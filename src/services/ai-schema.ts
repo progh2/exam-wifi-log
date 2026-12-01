@@ -28,7 +28,7 @@ export function wifiJsonSchema(): JsonSchema {
         items: {
           type: "object",
           additionalProperties: false,
-          required: ["ssid", "hidden"],
+          required: ["ssid", "bssid", "band", "channel", "signalDbm", "hidden"],
           properties: {
             ssid: { type: "string" },
             bssid: { type: "string" },
@@ -95,4 +95,19 @@ export function collectEnums(value: unknown, out: unknown[][] = []): unknown[][]
 
 export function enumsContainEmpty(value: unknown): boolean {
   return collectEnums(value).some((list) => list.some((item) => item === ""));
+}
+
+/** Anthropic 도구 스키마는 additionalProperties를 400으로 거절합니다. */
+export function schemaForAnthropic(schema: JsonSchema): JsonSchema {
+  return stripAdditional(structuredClone(schema));
+}
+
+function stripAdditional(schema: JsonSchema): JsonSchema {
+  const next: JsonSchema = { ...schema };
+  delete next.additionalProperties;
+  if (schema.properties) {
+    next.properties = Object.fromEntries(Object.entries(schema.properties).map(([key, value]) => [key, stripAdditional(value)]));
+  }
+  if (schema.items) next.items = stripAdditional(schema.items);
+  return next;
 }
