@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildDemo } from "../demo/seed";
 import { assignSlot } from "./assign-slot";
+import { bandsFromRead, cellBandCheck, effectiveBands, missingBandText, normalizeBands } from "./bands";
 import { parseScreenshotName } from "./capture-time";
 import { cellSummary, pickInitialDate, visibleDays } from "./cells";
 import { defaultSlots } from "./defaults";
@@ -132,6 +134,61 @@ describe("예시 데이터", () => {
     expect(view.get("shot-22-p1")?.status).toBe("의심");
     expect(view.get("shot-13-base")?.rows.find((row) => row.ssid === "[AC]1-1")?.tier).toBe("weak");
     expect(view.get("shot-13-base")?.status).toBe("정상");
+  });
+});
+
+describe("대역 점검", () => {
+  it("네트워크 대역과 화면 탭을 합치고, 한 장이 여러 대역을 채운다", () => {
+    expect(bandsFromRead(["6"], [{ band: "2.4" }, { band: "5" }, { band: "" }])).toEqual(["2.4", "5", "6"]);
+    expect(effectiveBands({ coveredBands: ["6"], networks: [] })).toEqual(["6"]);
+    expect(normalizeBands(["6GHz", "6", "5", "wifi"])).toEqual(["5", "6"]);
+  });
+
+  it("칸에 스크린샷이 여러 장이면 대역을 합치고, 수동 목록이 있으면 그 값을 따른다", () => {
+    const merged = cellBandCheck([
+      { coveredBands: ["2.4"], networks: [{ band: "2.4" }] },
+      { networks: [{ band: "5" }, { band: "6" }] },
+    ]);
+    expect(merged.missing).toEqual([]);
+    const overridden = cellBandCheck([
+      { coveredBands: ["2.4", "5"], networks: [{ band: "2.4" }, { band: "5" }, { band: "6" }] },
+    ]);
+    expect(missingBandText(overridden.missing)).toBe("6G 안 찍음");
+    expect(missingBandText(["2.4", "6"])).toBe("2.4G·6G 안 찍음");
+    expect(cellBandCheck([]).missing).toEqual([]);
+  });
+
+  it("모델 JSON의 대역 탭을 읽고, 네트워크가 없어도 그 대역을 남긴다", () => {
+    const read = parseWifiRead('{"statusBarTime":"","opinion":"6G 탭만 보입니다.","coveredBands":["6GHz","5G","2.4"],"networks":[]}');
+    expect(read.networks).toEqual([]);
+    expect(read.coveredBands).toEqual(["2.4", "5", "6"]);
+    expect(bandsFromRead(read.coveredBands, read.networks)).toEqual(["2.4", "5", "6"]);
+  });
+
+  it("예시에서는 1-2 아침 사전점검만 6GHz가 빠진다", () => {
+    const demo = buildDemo();
+    const byCell = new Map<string, typeof demo.shots>();
+    for (const shot of demo.shots.filter((item) => item.day === "2026-12-08")) {
+      const key = `${shot.roomId}|${shot.slotId}`;
+      byCell.set(key, [...(byCell.get(key) ?? []), shot]);
+    }
+    const gaps = [...byCell.entries()]
+      .map(([key, shots]) => ({ key, text: missingBandText(cellBandCheck(shots).missing) }))
+      .filter((item) => item.text);
+    expect(gaps).toEqual([{ key: "r-1-2|baseline", text: "6G 안 찍음" }]);
+  });
+
+  it("스크린샷 규칙은 대역 목록을 만들 때 비우고, 고칠 때 2.4·5·6만 허용한다", () => {
+    const rules = readFileSync(new URL("../../firestore.rules", import.meta.url), "utf8");
+    const create = rules.slice(rules.indexOf("function shotCreate"), rules.indexOf("function shotUpdate"));
+    const updateStart = rules.indexOf("function shotUpdate");
+    const update = rules.slice(updateStart, rules.indexOf("allow read: if isAllowed();", updateStart));
+    expect(create).toContain("'coveredBands'");
+    expect(create).toContain("!('coveredBands' in request.resource.data)");
+    expect(create).toContain("coveredBands.size() == 0");
+    expect(update).toContain("'coveredBands'");
+    expect(update).toContain("bandList(request.resource.data.coveredBands)");
+    expect(rules).toContain("bands.hasOnly(['2.4', '5', '6'])");
   });
 });
 

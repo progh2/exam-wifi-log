@@ -39,6 +39,9 @@ export type ExamDay = {
 
 export type Band = "2.4" | "5" | "6" | "";
 
+/** 교실×교시마다 찍어야 하는 대역. */
+export type RequiredBand = "2.4" | "5" | "6";
+
 export type Network = {
   ssid: string;
   bssid: string;
@@ -96,6 +99,11 @@ export type Shot = {
   aiNote: string;
   flags: string[];
   networks: Network[];
+  /**
+   * 이 스크린샷이 찍은 대역. 분석 때는 네트워크 대역과 화면 탭을 합쳐 채우고,
+   * 교사가 켜고 끌 수 있습니다. 필드가 없으면 예전 기록으로 보고 네트워크 대역만 씁니다.
+   */
+  coveredBands?: RequiredBand[];
   uploadedBy: string;
   uploadedByName: string;
   uploadedAt: string;
@@ -130,4 +138,6 @@ export type WifiRead = {
   networks: Network[];
   opinion: string;
   statusBarTime: string;
+  /** 화면 상단·탭·목록에서 이 스크린샷이 보여 준 대역. 네트워크가 없어도 포함합니다. */
+  coveredBands: RequiredBand[];
 };

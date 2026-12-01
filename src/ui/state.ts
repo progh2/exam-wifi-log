@@ -11,6 +11,7 @@ import type {
   SessionUser,
   Shot,
 } from "../types";
+import type { AiSettings } from "../services/ai-settings";
 import type { RouteName } from "./route";
 
 export type QueueItem = {
@@ -41,7 +42,7 @@ export type AppState = {
   roomId: string | null;
   slotId: string | null;
   dayFilter: "real" | "test" | "all";
-  boardFilter: "all" | "missing" | "suspect" | "caution";
+  boardFilter: "all" | "missing" | "suspect" | "caution" | "bands";
   starredScope: "real" | "all";
   rooms: Room[];
   days: ExamDay[];
@@ -58,6 +59,9 @@ export type AppState = {
   parseNotes: string;
   ignoreRoomId: string;
   decor: Map<string, DecoratedShot>;
+  ai: AiSettings;
+  aiModels: { id: string; vision: boolean }[];
+  aiModelError: string | null;
 };
 
 export type IgnoreMatchLabel = Record<IgnoreMatch, string>;

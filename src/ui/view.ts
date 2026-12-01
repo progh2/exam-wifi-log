@@ -1,3 +1,5 @@
+import { cellBandCheck, effectiveBands, missingBandText, REQUIRED_BANDS } from "../lib/bands";
+import { activeKey, activeModel, setupNotice } from "../services/ai-settings";
 import type { DecoratedShot } from "../lib/heuristics";
 import { isNa } from "../lib/defaults";
 import { cellSummary, visibleDays } from "../lib/cells";
@@ -125,7 +127,7 @@ function renderDashboard(state: AppState): string {
         <h2>교실과 교시</h2>
         <a class="btn" href="${href("report", day.date)}">${icon(icons.print)}<span>${day.kind === "test" ? "테스트 기록" : "기록 인쇄"}</span></a>
       </div>
-      <p class="small">의심 기기 ${counts.suspect} · 확인 필요 ${counts.caution} · 정상 ${counts.ok} · 점검 안 함 ${counts.missing} · 해당 없음 ${counts.na}</p>
+      <p class="small">의심 기기 ${counts.suspect} · 확인 필요 ${counts.caution} · 정상 ${counts.ok} · 점검 안 함 ${counts.missing} · 해당 없음 ${counts.na} · 대역 빠짐 ${counts.gaps}</p>
       <div class="filters">
         ${BOARD_FILTERS.map((filter) => `<button class="btn ${state.boardFilter === filter.id ? "on" : ""}" data-action="set-board" data-board="${filter.id}" title="${esc(filter.help)}">${filter.label}</button>`).join("")}
       </div>
@@ -156,11 +158,22 @@ function cellHtml(state: AppState, day: ExamDay, room: Room, slotId: string): st
     shots: shots.map((shot) => ({ status: state.decor.get(shot.id)?.status ?? shot.status, starred: shot.starred })),
   });
   const label = summary.kind === "na" ? "해당 없음" : summary.kind === "missing" ? "점검 안 함" : statusLabel(summary.status);
-  const help = summary.kind === "na" ? "이 교실은 이 교시에 시험이 없습니다" : summary.kind === "missing" ? "이 교시 스크린샷이 없습니다" : statusHelp(summary.status ?? "미분석");
+  const gap = gapText(shots);
+  const help = gap || (summary.kind === "na" ? "이 교실은 이 교시에 시험이 없습니다" : summary.kind === "missing" ? "이 교시 스크린샷이 없습니다" : statusHelp(summary.status ?? "미분석"));
   const klass = summary.kind === "done" ? statusClass(summary.status) : summary.kind === "missing" ? "miss" : summary.kind;
-  const show = state.boardFilter === "all" || (state.boardFilter === "missing" && summary.kind === "missing") || (state.boardFilter === "suspect" && summary.status === "의심") || (state.boardFilter === "caution" && summary.status === "주의");
+  const show = state.boardFilter === "all"
+    || (state.boardFilter === "missing" && summary.kind === "missing")
+    || (state.boardFilter === "suspect" && summary.status === "의심")
+    || (state.boardFilter === "caution" && summary.status === "주의")
+    || (state.boardFilter === "bands" && gap !== "");
   const star = summary.starred ? `<span class="star">${icon(icons.star, 12, { fill: "currentColor" })}</span>` : "";
-  return `<td><a class="cell ${klass} ${show ? "" : "dim"}" title="${esc(help)}" href="${href("cell", day.date, room.id, slotId)}"><span>${label}</span>${star}${summary.count > 1 ? `<small>${summary.count}장</small>` : ""}</a></td>`;
+  return `<td><a class="cell ${klass} ${gap ? "has-gap" : ""} ${show ? "" : "dim"}" title="${esc(help)}" href="${href("cell", day.date, room.id, slotId)}"><span>${label}</span>${gap ? `<small class="band-gap">${esc(gap)}</small>` : ""}${star}${summary.count > 1 ? `<small>${summary.count}장</small>` : ""}</a></td>`;
+}
+
+function aiNoticeHtml(state: AppState): string {
+  const notice = setupNotice(state.mode, state.ai);
+  if (!notice) return "";
+  return `<p class="analysis-error">${esc(notice)} <a href="${href("settings", state.date)}">설정으로 가기</a></p>`;
 }
 
 function renderCell(state: AppState): string {
@@ -177,8 +190,40 @@ function renderCell(state: AppState): string {
       <a class="btn" href="${href("upload", day.date)}">스크린샷 올리기</a>
     </div>
     <p class="small">${esc(formatDayHeading(day.date))} · ${day.kind === "test" ? "테스트" : "실전 고사"} · ${esc(slot.start)}–${esc(slot.end)}</p>
+    ${aiNoticeHtml(state)}
     <button class="btn" data-action="toggle-na" data-room="${esc(room.id)}" data-slot="${esc(slot.id)}">${na ? "해당 없음 해제" : "이 칸을 해당 없음으로"}</button>
-    ${shots.length === 0 ? `<div class="empty"><h2>${na ? "해당 없음" : "점검 안 함"}</h2><p class="muted">${na ? "이 교실은 이 교시에 시험이 없습니다." : "이 교시 스크린샷이 없습니다."}</p>${na ? "" : `<a class="btn primary" href="${href("upload", day.date)}">스크린샷 올리기</a>`}</div>` : shots.map((shot) => shotCard(state, shot, room.name)).join("")}`;
+    ${shots.length === 0 ? `<div class="empty"><h2>${na ? "해당 없음" : "점검 안 함"}</h2><p class="muted">${na ? "이 교실은 이 교시에 시험이 없습니다." : "이 교시 스크린샷이 없습니다."}</p>${na ? "" : `<a class="btn primary" href="${href("upload", day.date)}">스크린샷 올리기</a>`}</div>` : `${bandSummary(shots)}${shots.map((shot) => shotCard(state, shot, room.name)).join("")}`}`;
+}
+
+function bandSummary(shots: Shot[]): string {
+  const check = cellBandCheck(shots);
+  const pills = REQUIRED_BANDS.map((band) => {
+    const on = check.covered.includes(band);
+    const name = band === "2.4" ? "2.4" : band;
+    return `<span class="btn band-pill ${on ? "on" : "off"}">${on ? `✓ ${name}` : name}</span>`;
+  }).join("");
+  const text = missingBandText(check.missing);
+  return `
+    <section class="panel band-summary">
+      <h2>대역 점검</h2>
+      <p class="small">2.4·5·6GHz를 모두 찍었는지 이 칸의 화면을 합쳐 봅니다. 한 장이 여러 대역을 채워도 됩니다.</p>
+      <div class="band-row" aria-label="이 칸의 대역">${pills}</div>
+      ${text ? `<p class="band-gap">${esc(text)}</p>` : `<p class="small">세 대역을 모두 찍었습니다.</p>`}
+    </section>`;
+}
+
+function shotBandToggles(shot: Shot): string {
+  const covered = effectiveBands(shot);
+  const buttons = REQUIRED_BANDS.map((band) => {
+    const on = covered.includes(band);
+    const name = band === "2.4" ? "2.4" : band;
+    return `<button type="button" class="btn band-pill ${on ? "on" : "off"}" aria-pressed="${on ? "true" : "false"}" data-action="toggle-band" data-id="${esc(shot.id)}" data-band="${band}">${on ? `✓ ${name} 있음` : `${name} 없음`}</button>`;
+  }).join("");
+  return `
+    <div class="band-edit">
+      <p class="small">이 화면의 대역. 자동 판정이 틀리면 눌러 고치세요.</p>
+      <div class="band-row">${buttons}</div>
+    </div>`;
 }
 
 function shotCard(state: AppState, shot: Shot, roomName: string): string {
@@ -201,13 +246,16 @@ function shotCard(state: AppState, shot: Shot, roomName: string): string {
         </div>
         <p class="small">${esc(formatDateTime(shot.capturedAt))} · ${esc(sourceLabel(shot.captureSource))}<br>${esc(shot.captureNote)}</p>
         ${shot.statusSource === "teacher" ? `<p class="small">직접 고친 판정은 ${esc(statusLabel(shot.status))}입니다. 아래 문장은 목록으로 다시 계산한 의견입니다.</p>` : ""}
-        <div class="opinion">${esc(view?.opinion || shot.opinion || "아직 분석하지 않았습니다.")}</div>
+        ${shot.analysisStatus === "error"
+          ? `<p class="analysis-error">${esc(shot.opinion || "분석을 마치지 못했습니다. 다시 분석해 주세요.")}</p>`
+          : `<div class="opinion">${esc(view?.opinion || shot.opinion || "아직 분석하지 않았습니다.")}</div>`}
         ${shot.aiNote ? `<p class="small">화면 메모: ${esc(shot.aiNote)}</p>` : ""}
         <div class="row">
           ${(["정상", "주의", "의심"] as ShotStatus[]).map((item) => `<button class="btn ${status === item ? "on" : ""}" title="${esc(statusHelp(item))}" data-action="set-status" data-id="${esc(shot.id)}" data-status="${item}">${statusLabel(item)}</button>`).join("")}
           <button class="btn" data-action="analyze" data-id="${esc(shot.id)}" ${state.busy ? "disabled" : ""}>다시 분석</button>
           <button class="btn" data-action="delete-shot" data-id="${esc(shot.id)}">삭제</button>
         </div>
+        ${shotBandToggles(shot)}
         ${shot.analysisStatus === "done" ? networkTable(state, shot, roomName, primary, "기준 이상") : ""}
         ${weak.length ? `<details><summary>약한 신호 ${weak.length}개</summary>${networkTable(state, shot, roomName, weak, "")}</details>` : ""}
         ${ignored.length ? `<details><summary>무시한 신호 ${ignored.length}개</summary>${networkTable(state, shot, roomName, ignored, "")}</details>` : ""}
@@ -291,7 +339,8 @@ function renderUpload(state: AppState): string {
     ${dayBar(state)}
     <section class="card">
       <h2>스크린샷 올리기</h2>
-      <p>여러 장을 고르면 파일 이름, EXIF, 파일 시각 순으로 찍은 시각을 읽고 교시를 맞춥니다. 큰 사진은 올리기 전에 줄입니다.</p>
+      ${aiNoticeHtml(state)}
+      <p>여러 장을 고르면 파일 이름, EXIF, 파일 시각 순으로 찍은 시각을 읽고 교시를 맞춥니다. 큰 사진은 올리기 전에 줄입니다. 사진은 분석이 실패해도 남습니다.</p>
       <label class="file">스크린샷 고르기<input id="shot-files" type="file" accept="image/*" multiple></label>
       ${state.mode === "mock" ? `<p><button class="btn" data-action="sample-shot">예시 화면으로 올려 보기</button></p>` : ""}
     </section>
@@ -409,6 +458,52 @@ function renderStarred(state: AppState): string {
     </section>`;
 }
 
+function renderAiSettings(state: AppState): string {
+  const provider = state.ai.provider;
+  const personal = provider === "openai" || provider === "anthropic";
+  const savedKey = personal && activeKey(state.ai);
+  const model = activeModel(state.ai);
+  const vision = state.aiModels.filter((item) => item.vision);
+  const other = state.aiModels.filter((item) => !item.vision);
+  const known = new Set(state.aiModels.map((item) => item.id));
+  return `
+    <section class="card">
+      <h2>AI 분석 설정</h2>
+      <p>분석 비용은 본인 계정으로 나갑니다. 학교 Firebase 결제로는 나가지 않습니다. API 키는 이 브라우저에만 저장됩니다. 서버나 다른 교사에게 보내지 않습니다. 공용 컴퓨터에서는 키 지우기를 누르세요.</p>
+      <p class="small"><strong>이 브라우저에만 저장됨</strong></p>
+      <label class="stack">제공자
+        <select data-action="ai-provider" aria-label="AI 제공자">
+          <option value="off" ${provider === "off" ? "selected" : ""}>${state.mode === "mock" ? "사용 안 함 (모의 분석)" : "사용 안 함"}</option>
+          <option value="openai" ${provider === "openai" ? "selected" : ""}>OpenAI (ChatGPT)</option>
+          <option value="anthropic" ${provider === "anthropic" ? "selected" : ""}>Anthropic (Claude)</option>
+          ${state.mode === "firebase" ? `<option value="gemini" ${provider === "gemini" ? "selected" : ""}>Firebase AI (Gemini)</option>` : ""}
+        </select>
+      </label>
+      ${provider === "off" ? `<p class="small muted">AI를 호출하지 않습니다. 스크린샷 저장과 대역 수동 표시는 그대로 됩니다.</p>` : ""}
+      ${provider === "gemini" ? `<p class="small">학교 Firebase의 Gemini를 사용합니다. 개인 API 키는 쓰지 않습니다. 기본값은 사용 안 함입니다.</p>` : ""}
+      ${personal ? `
+        <label class="stack">API 키
+          <input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="${provider === "anthropic" ? "sk-ant-…" : "sk-…"}" aria-label="API 키">
+        </label>
+        ${savedKey ? `<p>키가 이 브라우저에 있습니다. 바꾸려면 새 키를 적고 저장하세요.</p>` : ""}
+        <div class="row">
+          <button class="btn primary" type="button" data-action="ai-save-key">키 저장</button>
+          <button class="btn" type="button" data-action="ai-clear-key">키 지우기</button>
+          <button class="btn" type="button" data-action="ai-reload-models">모델 목록 불러오기</button>
+        </div>
+        ${state.aiModelError ? `<p class="analysis-error">${esc(state.aiModelError)}</p><label class="stack">모델 이름<input data-action="ai-model-text" value="${esc(model)}" placeholder="gpt-4o 또는 claude-sonnet" aria-label="모델 이름"></label>` : state.aiModels.length ? `
+          <label class="stack">모델
+            <select data-action="ai-model" aria-label="모델">
+              <option value="">모델을 고르세요</option>
+              ${vision.length ? `<optgroup label="이미지 입력">${vision.map((item) => `<option value="${esc(item.id)}" ${item.id === model ? "selected" : ""}>${esc(item.id)}</option>`).join("")}</optgroup>` : ""}
+              ${other.length ? `<optgroup label="그 외">${other.map((item) => `<option value="${esc(item.id)}" ${item.id === model ? "selected" : ""}>${esc(item.id)}</option>`).join("")}</optgroup>` : ""}
+              ${model && !known.has(model) ? `<option value="${esc(model)}" selected>${esc(model)}</option>` : ""}
+            </select>
+          </label>` : `<p class="small muted">키를 저장하면 그 키로 쓸 수 있는 모델 목록을 불러옵니다. 이미지 입력이 되는 모델이 위에 옵니다.</p>`}
+      ` : `<p><button class="btn" type="button" data-action="ai-clear-key">키 지우기</button></p>`}
+    </section>`;
+}
+
 function renderSettings(state: AppState): string {
   const admin = state.user?.role === "admin";
   const rooms = [...state.rooms].sort((a, b) => a.order - b.order);
@@ -416,6 +511,7 @@ function renderSettings(state: AppState): string {
   const roomId = state.ignoreRoomId || rooms[0]?.id || "";
   const roomRules = state.ignoreRules.filter((rule) => rule.scope === "room" && rule.roomId === roomId);
   return `
+    ${renderAiSettings(state)}
     <section class="card">
       <h2>신호 기준</h2>
       <p class="small">이 값보다 약한 신호는 아래로 내리고 판정에서 뺍니다. -40은 -80보다 강합니다. 다른 교실 전용 기기는 이 기준 이상으로 다른 교실에 보이면 다시 표시합니다. -40dBm 이상으로 매우 세고 등록 AP가 아니면 의심 기기입니다.</p>
@@ -521,7 +617,7 @@ function renderReport(state: AppState): string {
     <article class="print-sheet">
       <h1>시험장 무선망 점검 기록</h1>
       <p class="lead">${esc(formatDayHeading(day.date))} · ${esc(day.title)} · ${day.kind === "test" ? "테스트. 실전 보고서에 넣지 않습니다." : "실전 고사"}</p>
-      <p class="sum">의심 기기 ${counts.suspect} · 확인 필요 ${counts.caution} · 정상 ${counts.ok} · 점검 안 함 ${counts.missing} · 해당 없음 ${counts.na} · 기준 ${state.threshold} dBm · ${esc(state.user?.name ?? "")} · ${esc(formatDateTime(new Date().toISOString()))}</p>
+      <p class="sum">의심 기기 ${counts.suspect} · 확인 필요 ${counts.caution} · 정상 ${counts.ok} · 점검 안 함 ${counts.missing} · 해당 없음 ${counts.na} · 대역 빠짐 ${counts.gaps} · 기준 ${state.threshold} dBm · ${esc(state.user?.name ?? "")} · ${esc(formatDateTime(new Date().toISOString()))}</p>
       <table>
         <thead><tr><th>실</th>${day.slots.map((slot) => `<th>${esc(shortSlot(slot.name))}</th>`).join("")}</tr></thead>
         <tbody>
@@ -529,8 +625,9 @@ function renderReport(state: AppState): string {
             const shots = state.shots.filter((shot) => shot.roomId === room.id && shot.slotId === slot.id);
             const summary = cellSummary({ na: isNa(day.na, room.id, slot.id), shots: shots.map((shot) => ({ status: state.decor.get(shot.id)?.status ?? shot.status, starred: false })) });
             const text = summary.kind === "na" ? "해당 없음" : summary.kind === "missing" ? "점검 안 함" : statusLabel(summary.status);
+            const gap = gapText(shots);
             const klass = summary.status === "의심" ? "bad" : summary.status === "주의" ? "warn" : "";
-            return `<td class="${klass}">${text}</td>`;
+            return `<td class="${klass}${gap ? " has-gap" : ""}">${esc(text)}${gap ? `<div class="band-gap">${esc(gap)}</div>` : ""}</td>`;
           }).join("")}</tr>`).join("")}
         </tbody>
       </table>
@@ -568,7 +665,7 @@ function activeRooms(state: AppState): Room[] {
 }
 
 function countCells(state: AppState, day: ExamDay, rooms: Room[]) {
-  const counts = { missing: 0, suspect: 0, caution: 0, ok: 0, na: 0 };
+  const counts = { missing: 0, suspect: 0, caution: 0, ok: 0, na: 0, gaps: 0 };
   for (const room of rooms) {
     for (const slot of day.slots) {
       const shots = state.shots.filter((shot) => shot.roomId === room.id && shot.slotId === slot.id);
@@ -576,6 +673,7 @@ function countCells(state: AppState, day: ExamDay, rooms: Room[]) {
         na: isNa(day.na, room.id, slot.id),
         shots: shots.map((shot) => ({ status: state.decor.get(shot.id)?.status ?? shot.status, starred: shot.starred })),
       });
+      if (gapText(shots)) counts.gaps += 1;
       if (summary.kind === "na") counts.na += 1;
       else if (summary.kind === "missing") counts.missing += 1;
       else if (summary.status === "의심") counts.suspect += 1;
@@ -584,6 +682,10 @@ function countCells(state: AppState, day: ExamDay, rooms: Room[]) {
     }
   }
   return counts;
+}
+
+function gapText(shots: Shot[]): string {
+  return missingBandText(cellBandCheck(shots).missing);
 }
 
 function statusClass(status: ShotStatus | null): string {

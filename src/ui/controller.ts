@@ -1,6 +1,23 @@
-import type { AiClient } from "../services/ai";
+import type { FirebaseApp } from "firebase/app";
+import { FirebaseAi, MockAi, OffAi, type AiClient } from "../services/ai";
+import { AnthropicClient } from "../services/anthropic-client";
+import { analyzeSavedShots } from "../services/ai-batch";
+import { AiFailure, classifyAiError } from "../services/ai-errors";
+import { readResponse } from "../services/ai-http";
+import { buildAnthropicModelRequest, buildOpenAiModelRequest, modelIdsFromList, sortModels } from "../services/ai-request";
+import { OpenAiClient } from "../services/openai-client";
+import {
+  activeKey,
+  activeModel,
+  clearAiKeys,
+  loadAiSettings,
+  saveAiSettings,
+  setupNotice,
+  type AiProvider,
+} from "../services/ai-settings";
 import type { Repository } from "../services/repository";
 import { assignSlot } from "../lib/assign-slot";
+import { bandsFromRead, effectiveBands, isRequiredBand, normalizeBands } from "../lib/bands";
 import { applyStatusBar, detectCaptureTime } from "../lib/capture-time";
 import { compressImage } from "../lib/compress";
 import { defaultSlots, naKey, suggestedSchoolIgnores } from "../lib/defaults";
@@ -20,8 +37,10 @@ export class Controller {
   private files = new Map<string, Blob>();
   private toastTimer = 0;
   private state: AppState;
+  private mockAi = new MockAi();
+  private firebaseAi: FirebaseAi | null = null;
 
-  constructor(private repo: Repository, private ai: AiClient) {
+  constructor(private repo: Repository, private firebaseApp: FirebaseApp | null) {
     const root = document.querySelector<HTMLElement>("#app");
     if (!root) throw new Error("앱 영역을 찾지 못했습니다.");
     this.root = root;
@@ -55,7 +74,26 @@ export class Controller {
       parseNotes: "",
       ignoreRoomId: "",
       decor: new Map(),
+      ai: loadAiSettings(localStorage),
+      aiModels: [],
+      aiModelError: null,
     };
+  }
+
+  private client(): AiClient {
+    const settings = this.state.ai;
+    if (!setupNotice(this.state.mode, settings) && settings.provider === "openai") {
+      return new OpenAiClient(activeKey(settings), activeModel(settings));
+    }
+    if (!setupNotice(this.state.mode, settings) && settings.provider === "anthropic") {
+      return new AnthropicClient(activeKey(settings), activeModel(settings));
+    }
+    if (!setupNotice(this.state.mode, settings) && settings.provider === "gemini" && this.firebaseApp) {
+      this.firebaseAi ??= new FirebaseAi(this.firebaseApp);
+      return this.firebaseAi;
+    }
+    if (this.state.mode === "mock" && settings.provider === "off") return this.mockAi;
+    return new OffAi();
   }
 
   start(): void {
@@ -128,6 +166,9 @@ export class Controller {
     if (this.state.route === "timetable" && (previousRoute !== "timetable" || previousDate !== this.state.date)) this.syncEditor(true);
     if (this.state.route === "cell") await this.loadCellComments();
     if (this.state.route === "starred") this.state.starred = await this.repo.listStarred();
+    if (this.state.route === "settings" && activeKey(this.state.ai) && this.state.aiModels.length === 0 && !this.state.aiModelError) {
+      await this.refreshModels();
+    }
     this.refreshDecor();
     this.render();
   }
@@ -190,6 +231,7 @@ export class Controller {
       else if (action === "set-kind") await this.setKind(target.dataset.kind === "test" ? "test" : "real");
       else if (action === "star") await this.toggleStar(target.dataset.id || "");
       else if (action === "set-status") await this.setStatus(target.dataset.id || "", target.dataset.status as ShotStatus);
+      else if (action === "toggle-band") await this.toggleBand(target.dataset.id || "", target.dataset.band || "");
       else if (action === "analyze") await this.reanalyze(target.dataset.id || "");
       else if (action === "delete-shot") await this.deleteShot(target.dataset.id || "");
       else if (action === "toggle-na") await this.toggleNa(target.dataset.room || "", target.dataset.slot || "");
@@ -222,6 +264,12 @@ export class Controller {
         this.state.starredScope = this.state.starredScope === "all" ? "real" : "all";
         this.render();
       } else if (action === "print") window.print();
+      else if (action === "ai-save-key") await this.saveAiKey();
+      else if (action === "ai-clear-key") this.clearAiKey();
+      else if (action === "ai-reload-models") {
+        await this.refreshModels();
+        this.render();
+      }
       else if (action === "reset-mock") {
         localStorage.removeItem("exam-wifi-log-mock-v1");
         location.reload();
@@ -256,6 +304,29 @@ export class Controller {
     if (action === "ignore-room") {
       this.state.ignoreRoomId = target.value;
       this.render();
+      return;
+    }
+    if (action === "ai-provider") {
+      const provider = target.value as AiProvider;
+      if (provider === "gemini" && this.state.mode !== "firebase") return;
+      if (provider === "off" || provider === "openai" || provider === "anthropic" || provider === "gemini") {
+        this.state.ai.provider = provider;
+        saveAiSettings(this.state.ai, localStorage);
+        this.state.aiModels = [];
+        this.state.aiModelError = null;
+        this.render();
+        if (activeKey(this.state.ai)) {
+          await this.refreshModels();
+          this.render();
+        }
+      }
+      return;
+    }
+    if (action === "ai-model" || action === "ai-model-text") {
+      const model = target.value.trim();
+      if (this.state.ai.provider === "openai") this.state.ai.openaiModel = model;
+      if (this.state.ai.provider === "anthropic") this.state.ai.anthropicModel = model;
+      saveAiSettings(this.state.ai, localStorage);
       return;
     }
     const editor = this.state.editor;
@@ -372,41 +443,54 @@ export class Controller {
     this.state.busy = true;
     this.render();
     const queue = [...this.state.queue];
+    const prepared: { shot: Shot; blob: Blob }[] = [];
+    const result = await analyzeSavedShots(queue.length, {
+      save: async (index) => {
+        const item = queue[index];
+        const blob = item ? this.files.get(item.id) : undefined;
+        if (!item || !blob || !this.state.user) throw new Error("파일을 열지 못했습니다.");
+        const id = crypto.randomUUID();
+        const uploaded = await this.repo.uploadImage(item.day, id, blob);
+        const shot: Shot = {
+          id,
+          day: item.day,
+          roomId: item.roomId,
+          slotId: item.slotId,
+          fileName: item.name,
+          contentType: "image/jpeg",
+          byteSize: item.byteSize,
+          width: item.width,
+          height: item.height,
+          imageUrl: uploaded.imageUrl,
+          storagePath: uploaded.storagePath,
+          capturedAt: item.capturedAt,
+          captureSource: item.captureSource,
+          captureNote: item.captureNote,
+          starred: false,
+          analysisStatus: "pending",
+          status: "미분석",
+          statusSource: "none",
+          opinion: "",
+          aiNote: "",
+          flags: [],
+          networks: [],
+          coveredBands: [],
+          uploadedBy: this.state.user.email,
+          uploadedByName: this.state.user.name,
+          uploadedAt: new Date().toISOString(),
+          analyzedAt: "",
+        };
+        await this.repo.saveShot(shot);
+        prepared[index] = { shot, blob };
+      },
+      analyze: async (index) => {
+        const row = prepared[index];
+        if (!row) return;
+        await this.analyze(row.shot, row.blob);
+      },
+      message: (error) => classifyAiError(error).message,
+    });
     for (const item of queue) {
-      const blob = this.files.get(item.id);
-      if (!blob) continue;
-      const id = crypto.randomUUID();
-      const uploaded = await this.repo.uploadImage(item.day, id, blob);
-      const shot: Shot = {
-        id,
-        day: item.day,
-        roomId: item.roomId,
-        slotId: item.slotId,
-        fileName: item.name,
-        contentType: "image/jpeg",
-        byteSize: item.byteSize,
-        width: item.width,
-        height: item.height,
-        imageUrl: uploaded.imageUrl,
-        storagePath: uploaded.storagePath,
-        capturedAt: item.capturedAt,
-        captureSource: item.captureSource,
-        captureNote: item.captureNote,
-        starred: false,
-        analysisStatus: "pending",
-        status: "미분석",
-        statusSource: "none",
-        opinion: "",
-        aiNote: "",
-        flags: [],
-        networks: [],
-        uploadedBy: this.state.user.email,
-        uploadedByName: this.state.user.name,
-        uploadedAt: new Date().toISOString(),
-        analyzedAt: "",
-      };
-      await this.repo.saveShot(shot);
-      await this.analyze(shot, blob);
       URL.revokeObjectURL(item.previewUrl);
       this.files.delete(item.id);
     }
@@ -415,7 +499,9 @@ export class Controller {
     await this.loadDay();
     await this.persistDecor(this.state.shots);
     this.state.busy = false;
-    this.setToast("올리고 분석을 마쳤습니다. 교시와 교실을 확인하세요.");
+    this.setToast(result.failed.length
+      ? `${result.saved}장을 저장했습니다. 분석에 실패한 ${result.failed.length}장은 카드에 이유와 다시 분석을 적어 두었습니다.`
+      : "올리고 분석을 마쳤습니다. 교시와 교실을 확인하세요.");
     if (this.state.date) location.hash = `#/d/${this.state.date}`;
     this.render();
   }
@@ -423,7 +509,7 @@ export class Controller {
   private async reanalyze(id: string): Promise<void> {
     const shot = this.findShot(id);
     if (!shot) return;
-    if (shot.statusSource === "teacher" && !window.confirm("직접 바꾼 판정을 분석 결과로 덮어씁니다.")) return;
+    if (shot.statusSource === "teacher" && !window.confirm("직접 바꾼 판정을 분석 결과로 덮어씁니다. 대역 표시도 화면에서 다시 읽습니다.")) return;
     const blob = await this.repo.imageBlob(shot);
     if (!blob) {
       this.setToast("원본 화면을 열지 못했습니다.");
@@ -433,15 +519,24 @@ export class Controller {
     this.state.busy = true;
     this.render();
     shot.statusSource = "ai";
-    await this.analyze(shot, blob);
+    try {
+      await this.analyze(shot, blob);
+    } catch (error) {
+      this.setToast(classifyAiError(error).message);
+    }
     this.state.busy = false;
     await this.loadDay();
     this.render();
   }
 
   private async analyze(shot: Shot, blob: Blob): Promise<void> {
+    const notice = setupNotice(this.state.mode, this.state.ai);
+    if (notice) {
+      await this.persistFailure(shot, new AiFailure(notice.includes("모델") ? "model" : "no-key", notice));
+      throw new AiFailure(notice.includes("모델") ? "model" : "no-key", notice);
+    }
     try {
-      const read = await this.ai.readWifi(blob, {
+      const read = await this.client().readWifi(blob, {
         threshold: this.state.threshold,
         knownSummary: [...new Set(this.state.knownAps.map((ap) => ap.ssid))].join(", "),
         ignoreSummary: this.state.ignoreRules.slice(0, 30).map((rule) => `${rule.scope}:${rule.value}`).join(", "),
@@ -463,6 +558,7 @@ export class Controller {
         }
       }
       shot.networks = read.networks;
+      shot.coveredBands = bandsFromRead(read.coveredBands, read.networks);
       shot.aiNote = read.opinion;
       shot.analysisStatus = "done";
       shot.analyzedAt = new Date().toISOString();
@@ -473,6 +569,7 @@ export class Controller {
       shot.flags = live.flags;
       await this.repo.updateShot(shot.id, {
         networks: shot.networks,
+        coveredBands: shot.coveredBands,
         aiNote: shot.aiNote,
         analysisStatus: shot.analysisStatus,
         analyzedAt: shot.analyzedAt,
@@ -486,17 +583,23 @@ export class Controller {
         slotId: shot.slotId,
       });
     } catch (error) {
-      shot.analysisStatus = "error";
-      shot.opinion = message(error);
-      shot.status = "미분석";
-      await this.repo.updateShot(shot.id, {
-        analysisStatus: "error",
-        opinion: shot.opinion,
-        status: "미분석",
-        statusSource: "none",
-      });
-      this.setToast(shot.opinion);
+      await this.persistFailure(shot, error);
+      throw error;
     }
+  }
+
+  private async persistFailure(shot: Shot, error: unknown): Promise<void> {
+    const opinion = classifyAiError(error).message;
+    shot.analysisStatus = "error";
+    shot.status = "미분석";
+    shot.statusSource = "none";
+    shot.opinion = opinion;
+    await this.repo.updateShot(shot.id, {
+      analysisStatus: "error",
+      opinion,
+      status: "미분석",
+      statusSource: "none",
+    });
   }
 
   private evaluateOne(shot: Shot) {
@@ -620,6 +723,20 @@ export class Controller {
     await this.repo.updateShot(id, { starred: shot.starred });
     this.state.starred = await this.repo.listStarred();
     this.refreshDecor();
+    this.render();
+  }
+
+  private async toggleBand(id: string, band: string): Promise<void> {
+    if (!isRequiredBand(band)) return;
+    const shot = this.findShot(id);
+    if (!shot) return;
+    const current = effectiveBands(shot);
+    const next = current.includes(band) ? current.filter((item) => item !== band) : [...current, band];
+    shot.coveredBands = normalizeBands(next);
+    const twin = this.state.starred.find((item) => item.id === id && item !== shot)
+      ?? this.state.shots.find((item) => item.id === id && item !== shot);
+    if (twin) twin.coveredBands = shot.coveredBands;
+    await this.repo.updateShot(id, { coveredBands: shot.coveredBands });
     this.render();
   }
 
@@ -786,19 +903,82 @@ export class Controller {
     }
     const input = document.querySelector<HTMLInputElement>("#timetable-file");
     const file = input?.files?.[0];
-    if (!file && this.ai.mode === "firebase") {
+    const notice = setupNotice(this.state.mode, this.state.ai);
+    if (notice) {
+      this.setToast(notice);
+      this.render();
+      return;
+    }
+    const client = this.client();
+    if (!file && client.mode !== "mock") {
       this.setToast("시간표 이미지나 PDF를 고르세요.");
       this.render();
       return;
     }
     this.state.busy = true;
     this.render();
-    const blob = file ?? new Blob(["mock"], { type: "image/jpeg" });
-    const draft = await this.ai.readTimetable(blob, file?.type || "image/jpeg");
-    this.state.editor = applyDraft(this.state.editor, draft, this.state.rooms);
-    this.state.parseNotes = draft.notes || "초안을 넣었습니다. 확인한 뒤 저장하세요.";
-    this.state.busy = false;
+    try {
+      const blob = file ?? new Blob(["mock"], { type: "image/jpeg" });
+      const draft = await client.readTimetable(blob, file?.type || "image/jpeg");
+      this.state.editor = applyDraft(this.state.editor, draft, this.state.rooms);
+      this.state.parseNotes = draft.notes || "초안을 넣었습니다. 확인한 뒤 저장하세요.";
+    } catch (error) {
+      this.setToast(classifyAiError(error).message);
+    } finally {
+      this.state.busy = false;
+      this.render();
+    }
+  }
+
+  private async saveAiKey(): Promise<void> {
+    const input = document.querySelector<HTMLInputElement>("#ai-key");
+    const typed = input?.value.trim() ?? "";
+    if (this.state.ai.provider === "openai" && typed) this.state.ai.openaiKey = typed;
+    if (this.state.ai.provider === "anthropic" && typed) this.state.ai.anthropicKey = typed;
+    if (!activeKey(this.state.ai)) {
+      this.setToast("AI 분석을 쓰려면 설정에서 본인 API 키를 넣으세요.");
+      this.render();
+      return;
+    }
+    saveAiSettings(this.state.ai, localStorage);
+    await this.refreshModels();
+    this.setToast(this.state.aiModelError ? this.state.aiModelError : "이 브라우저에 키를 저장했습니다. 모델을 고르세요.");
     this.render();
+  }
+
+  private clearAiKey(): void {
+    this.state.ai = clearAiKeys(this.state.ai);
+    saveAiSettings(this.state.ai, localStorage);
+    this.state.aiModels = [];
+    this.state.aiModelError = null;
+    this.setToast("이 브라우저에서 API 키를 지웠습니다.");
+    this.render();
+  }
+
+  private async refreshModels(): Promise<void> {
+    const provider = this.state.ai.provider;
+    const key = activeKey(this.state.ai);
+    if ((provider !== "openai" && provider !== "anthropic") || !key) {
+      this.state.aiModels = [];
+      this.state.aiModelError = null;
+      return;
+    }
+    const request = provider === "openai" ? buildOpenAiModelRequest(key) : buildAnthropicModelRequest(key);
+    try {
+      const response = await fetch(request.url, { headers: request.headers });
+      const result = await readResponse(response);
+      if (!result.ok) {
+        this.state.aiModels = [];
+        this.state.aiModelError = classifyAiError(result.error).message;
+        return;
+      }
+      const models = sortModels(provider, modelIdsFromList(result.json));
+      this.state.aiModels = models;
+      this.state.aiModelError = models.length ? null : "모델 목록이 비어 있습니다. 모델 이름을 직접 적으세요.";
+    } catch (error) {
+      this.state.aiModels = [];
+      this.state.aiModelError = classifyAiError(error).message;
+    }
   }
 
   private addRoom(): void {

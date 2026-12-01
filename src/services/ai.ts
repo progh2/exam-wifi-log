@@ -4,6 +4,11 @@ import { aiModel } from "../config";
 import { defaultSlots } from "../lib/defaults";
 import { parseTimetableDraft, parseWifiRead } from "../lib/parse-ai";
 import type { Network, TimetableDraft, WifiRead } from "../types";
+import { blobToBase64 } from "./ai-bytes";
+import { AiFailure } from "./ai-errors";
+import { timetablePrompt, wifiPrompt } from "./ai-prompt";
+import { BAND_VALUES, COVERED_BAND_VALUES } from "./ai-schema";
+import { withRateRetry } from "./ai-http";
 
 export type AiContext = {
   threshold: number;
@@ -11,10 +16,24 @@ export type AiContext = {
   knownSummary: string;
 };
 
+export type AiMode = "mock" | "firebase" | "openai" | "anthropic" | "off";
+
 export interface AiClient {
-  readonly mode: "mock" | "firebase";
+  readonly mode: AiMode;
   readWifi(image: Blob, context: AiContext): Promise<WifiRead>;
   readTimetable(file: Blob, mime: string): Promise<TimetableDraft>;
+}
+
+export class OffAi implements AiClient {
+  readonly mode = "off" as const;
+
+  async readWifi(): Promise<WifiRead> {
+    throw new AiFailure("no-key", "AI 분석을 쓰려면 설정에서 본인 API 키를 넣으세요.");
+  }
+
+  async readTimetable(): Promise<TimetableDraft> {
+    throw new AiFailure("no-key", "AI 분석을 쓰려면 설정에서 본인 API 키를 넣으세요.");
+  }
 }
 
 const SAMPLE: Network[] = [
@@ -32,6 +51,7 @@ export class MockAi implements AiClient {
       networks: SAMPLE.map((item) => ({ ...item })),
       opinion: "모의 분석입니다. Firebase AI를 연결하면 화면의 글을 직접 읽습니다.",
       statusBarTime: "09:12",
+      coveredBands: ["2.4", "5"],
     };
   }
 
@@ -54,43 +74,27 @@ export class FirebaseAi implements AiClient {
   constructor(private app: FirebaseApp) {}
 
   async readWifi(image: Blob, context: AiContext): Promise<WifiRead> {
-    const model = this.model(wifiSchema());
-    const result = await model.generateContent([
-      {
-        text: [
-          "고등학교 시험 감독용 와이파이 분석 앱 스크린샷입니다.",
-          "보이는 AP만 추출하세요. 추측으로 행을 만들지 마세요.",
-          "상태 표시줄 시계가 보이면 statusBarTime을 HH:mm로, 없으면 빈 문자열로 적으세요.",
-          "band는 2.4, 5, 6 중 보이면 적고 아니면 빈 문자열입니다.",
-          "channel과 signalDbm은 보일 때만 정수로 적으세요. 신호는 음수 dBm입니다.",
-          "숨은 네트워크면 hidden을 true로, ssid는 빈 문자열로 두세요.",
-          "opinion은 화면에 실제로 보이는 사실만 한국어 두세 문장으로 적으세요.",
-          `판정에 쓰는 신호 기준은 ${context.threshold}dBm 이상입니다. 이보다 약한 항목도 목록에는 넣되, opinion에서는 빼세요.`,
-          context.knownSummary ? `학교 등록 AP: ${context.knownSummary}` : "",
-          context.ignoreSummary ? `무시 목록: ${context.ignoreSummary}` : "",
-        ].filter(Boolean).join("\n"),
-      },
-      { inlineData: { mimeType: "image/jpeg", data: await blobToBase64(image) } },
-    ]);
-    return parseWifiRead(result.response.text());
+    const text = await withRateRetry(async () => {
+      const model = this.model(firebaseWifiSchema());
+      const result = await model.generateContent([
+        { text: wifiPrompt(context) },
+        { inlineData: { mimeType: "image/jpeg", data: await blobToBase64(image) } },
+      ]);
+      return result.response.text();
+    });
+    return parseWifiRead(text);
   }
 
   async readTimetable(file: Blob, mime: string): Promise<TimetableDraft> {
-    const model = this.model(timetableSchema());
-    const result = await model.generateContent([
-      {
-        text: [
-          "고등학교 시험 시간표 이미지나 PDF입니다.",
-          "아침 사전점검이 있으면 kind는 baseline, 교시면 period입니다.",
-          "start와 end는 24시간 HH:mm, Asia/Seoul입니다.",
-          "시험이 없는 실과 교시(공강, 조기 종료, 미실시)는 na에 room과 slot 이름으로 넣으세요.",
-          "불명확하면 비워 두고 notes에 한국어로 적으세요.",
-          "title은 시간표 제목입니다. 없으면 빈 문자열입니다.",
-        ].join("\n"),
-      },
-      { inlineData: { mimeType: mime || file.type || "application/pdf", data: await blobToBase64(file) } },
-    ]);
-    return parseTimetableDraft(result.response.text());
+    const text = await withRateRetry(async () => {
+      const model = this.model(firebaseTimetableSchema());
+      const result = await model.generateContent([
+        { text: timetablePrompt() },
+        { inlineData: { mimeType: mime || file.type || "application/pdf", data: await blobToBase64(file) } },
+      ]);
+      return result.response.text();
+    });
+    return parseTimetableDraft(text);
   }
 
   private model(schema: Schema) {
@@ -107,17 +111,20 @@ export class FirebaseAi implements AiClient {
   }
 }
 
-function wifiSchema(): Schema {
+export function firebaseWifiSchema(): Schema {
   return Schema.object({
     properties: {
       statusBarTime: Schema.string(),
       opinion: Schema.string(),
+      coveredBands: Schema.array({
+        items: Schema.enumString({ enum: [...COVERED_BAND_VALUES] }),
+      }),
       networks: Schema.array({
         items: Schema.object({
           properties: {
             ssid: Schema.string(),
             bssid: Schema.string(),
-            band: Schema.enumString({ enum: ["2.4", "5", "6", ""] }),
+            band: Schema.enumString({ enum: [...BAND_VALUES] }),
             channel: Schema.integer(),
             signalDbm: Schema.integer(),
             hidden: Schema.boolean(),
@@ -129,7 +136,7 @@ function wifiSchema(): Schema {
   });
 }
 
-function timetableSchema(): Schema {
+export function firebaseTimetableSchema(): Schema {
   return Schema.object({
     properties: {
       title: Schema.string(),
@@ -156,12 +163,3 @@ function timetableSchema(): Schema {
   });
 }
 
-async function blobToBase64(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let binary = "";
-  const size = 0x8000;
-  for (let i = 0; i < bytes.length; i += size) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + size));
-  }
-  return btoa(binary);
-}

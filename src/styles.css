@@ -337,4 +337,43 @@ textarea { min-height: 80px; }
   .print-sheet li { margin: 0; }
   .sign { margin-top: 4mm; font-size: 12pt; }
   .sign b { border-bottom-color: #111; min-width: 28mm; }
+  .print-sheet .band-gap {
+    display: inline-block;
+    margin-top: 0.4mm;
+    padding: 0 1mm;
+    border: 0.2mm solid #111 !important;
+    border-radius: 99px;
+    background: transparent !important;
+    color: #111 !important;
+    font-size: 12pt;
+    font-weight: 700;
+    line-height: 1.2;
+  }
 }
+
+.band-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.band-pill.on { border-color: var(--ink); font-weight: 600; }
+.band-pill.off { border-color: #a16207; background: #fff4cc; color: #242424; }
+.band-gap {
+  display: inline-block;
+  margin-top: 2px;
+  padding: 0 6px;
+  border-radius: 99px;
+  border: 1px solid #a16207;
+  background: #fff4cc;
+  color: #242424;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+.cell.has-gap { box-shadow: inset 0 -3px 0 #c9a227; }
+.cell .band-gap, .cell.bad .band-gap { color: #242424; background: #fff4cc; }
+.swatch.gap { background: #c9a227; }
+.analysis-error {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--ink);
+  border-radius: var(--radius);
+  font-weight: 600;
+}
+.analysis-error a { font-weight: 700; }

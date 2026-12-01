@@ -168,7 +168,7 @@ export class MockRepository implements Repository {
       const raw = localStorage.getItem(KEY);
       if (!raw) return buildDemo();
       const parsed = JSON.parse(raw) as MockDb;
-      if (parsed.version !== 1) return buildDemo();
+      if (parsed.version !== 2) return buildDemo();
       return parsed;
     } catch {
       return buildDemo();
