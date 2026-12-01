@@ -52,7 +52,7 @@ function renderLogin(state: AppState): string {
   return `
     <main class="wrap">
       <section class="panel" style="max-width:400px;margin:48px auto 0">
-        <h1 style="font-size:20px">시험장 무선망</h1>
+        <h1>시험장 무선망</h1>
         <p class="muted">아침 사전점검과 교시 중 점검에서 찍은 무선랜 화면을 교실과 교시로 모읍니다.</p>
         ${state.denied ? `<p>${esc(state.denied)}</p>` : ""}
         ${mock
